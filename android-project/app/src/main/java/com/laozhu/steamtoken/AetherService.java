@@ -49,7 +49,7 @@ public class AetherService extends Service {
     private static final String PREFS_BUFF = "buff_web_session";
     private static final String PREFS_STEAM = "steam_web_session";
     private static final String ASSET_VER_PREF = "aether_static_ver";
-    private static final int STATIC_VERSION = 8;
+    private static final int STATIC_VERSION = 9;
 
     private static final Object PY_LOCK = new Object();
     private static final Object DIAG_LOCK = new Object();
@@ -641,7 +641,7 @@ public class AetherService extends Service {
                 ? new Notification.Builder(this, CH_SERVICE)
                 : new Notification.Builder(this);
         Notification n = nb.setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle("AetherSwap 本地引擎运行中")
+                .setContentTitle("AetherGuard 本地引擎运行中")
                 .setContentText("监听 127.0.0.1:" + PORT + " · 点击打开控制台")
                 .setContentIntent(pi)
                 .setOngoing(true)

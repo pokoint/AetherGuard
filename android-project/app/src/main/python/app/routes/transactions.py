@@ -695,7 +695,7 @@ def api_receive_now():
                 protection_sync = {"protection_updated": 0, "reversed_count": 0}
                 ok_inv, inv_items, _inv_err = scan_cs2_inventory()
                 if ok_inv:
-                    from steam.listings import fetch_my_listings
+                    from app.steam_listings import fetch_my_listings
                     steam_cookies = (get_steam_credentials() or {}).get("cookies")
                     active_ids = set()
                     if steam_cookies:

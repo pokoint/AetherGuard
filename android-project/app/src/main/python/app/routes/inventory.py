@@ -171,13 +171,38 @@ def _enrich_inventory_with_steam_prices(items: list, old_items: list) -> None:
 def _try_steam_auto_relogin():
     from app.services.steam_auth import try_steam_auto_relogin
     return try_steam_auto_relogin()
+def _attach_inventory_links(items: list) -> str:
+    """为库存每条饰品补充可跳转链接，并返回当前 steam_id。"""
+    from urllib.parse import quote
+    try:
+        from app.config_loader import get_steam_credentials
+        steam_id = str((get_steam_credentials() or {}).get("steam_id") or "").strip()
+    except Exception:
+        steam_id = ""
+    for it in items or []:
+        if not isinstance(it, dict):
+            continue
+        mhn = (it.get("market_hash_name") or it.get("name") or "").strip()
+        aid = str(it.get("assetid") or "").strip()
+        ctx_id = str(it.get("contextid") or ("16" if it.get("trade_protected") else "2")).strip() or "2"
+        if mhn:
+            mhn_q = quote(mhn, safe="")
+            it["steam_market_url"] = f"https://steamcommunity.com/market/listings/730/{mhn_q}"
+            it["buff_search_url"] = f"https://buff.163.com/market/csgo?tab=selling&search={mhn_q}"
+        if steam_id and aid:
+            it["steam_inventory_url"] = f"https://steamcommunity.com/profiles/{steam_id}/inventory/#730_{ctx_id}_{aid}"
+        elif steam_id:
+            it["steam_inventory_url"] = f"https://steamcommunity.com/profiles/{steam_id}/inventory/#730"
+    return steam_id
+
+
 def _sync_inventory_protection(items: list) -> None:
     """刷新 CS2 库存后同步本地购买记录的 7 天交易保护与撤回状态。"""
     try:
         from app.receipt_sync import sync_trade_protection_and_reversals
         from app.state import get_purchases, update_purchase_by_id, log as app_log
         from app.config_loader import get_steam_credentials
-        from steam.listings import fetch_my_listings
+        from app.steam_listings import fetch_my_listings
         cred = get_steam_credentials()
         active_ids = set()
         if cred.get("cookies"):
@@ -199,12 +224,16 @@ def _sync_inventory_protection(items: list) -> None:
 def api_inventory(refresh: bool = False):
     if refresh or not get_inventory():
         if not is_steam_background_allowed():
-            return {"items": get_inventory(), "source": "cache"}
+            cached = get_inventory()
+            sid = _attach_inventory_links(cached)
+            return {"items": cached, "steam_id": sid, "source": "cache"}
         ok, items, err = scan_cs2_inventory()
         if not ok and err and "登录已过期" in err:
             success, status, msg = _try_steam_auto_relogin()
             if status in ("busy", "auth_pending", "network_error", "account_changed"):
-                return {"items": get_inventory(), "source": "cache", "auth_status": status, "error": msg}
+                cached = get_inventory()
+                sid = _attach_inventory_links(cached)
+                return {"items": cached, "steam_id": sid, "source": "cache", "auth_status": status, "error": msg}
             if success:
                 import time as _time
                 log("auto_relogin: 登录成功，等待 Steam 服务端会话生效 (8s)…", "info", category="steam")
@@ -213,10 +242,11 @@ def api_inventory(refresh: bool = False):
                 if ok:
                     old = get_inventory()
                     _enrich_inventory_with_steam_prices(items, old)
+                    sid = _attach_inventory_links(items)
                     set_inventory(items)
                     _sync_inventory_protection(items)
                     run_sell_phase_on_inventory_update(items)
-                    return {"items": get_inventory(), "source": "live"}
+                    return {"items": get_inventory(), "steam_id": sid, "source": "live"}
                 if err and "登录已过期" in err:
                     log("auto_relogin: 首次重试仍过期，再等 7 秒…", "info", category="steam")
                     _time.sleep(7)
@@ -224,12 +254,17 @@ def api_inventory(refresh: bool = False):
                     if ok:
                         old = get_inventory()
                         _enrich_inventory_with_steam_prices(items, old)
+                        sid = _attach_inventory_links(items)
                         set_inventory(items)
                         run_sell_phase_on_inventory_update(items)
-                        return {"items": get_inventory(), "source": "live"}
+                        return {"items": get_inventory(), "steam_id": sid, "source": "live"}
                 log(f"auto_relogin: 登录成功但库存获取仍失败: {err}，返回缓存", "warn", category="steam")
-                return {"items": get_inventory(), "source": "cache", "error": err}
-            out = {"items": get_inventory(), "source": "cache", "error": msg or err,
+                cached = get_inventory()
+                sid = _attach_inventory_links(cached)
+                return {"items": cached, "steam_id": sid, "source": "cache", "error": err}
+            cached = get_inventory()
+            sid = _attach_inventory_links(cached)
+            out = {"items": cached, "steam_id": sid, "source": "cache", "error": msg or err,
                    "auth_expired": True, "auth_status": status}
             if status == "need_2fa":
                 out["auth_expired_reason"] = "need_2fa"
@@ -238,17 +273,22 @@ def api_inventory(refresh: bool = False):
                 out["auth_expired_reason"] = "no_creds"
             return out
         if not ok:
-            out = {"items": get_inventory(), "source": "cache", "error": err}
+            cached = get_inventory()
+            sid = _attach_inventory_links(cached)
+            out = {"items": cached, "steam_id": sid, "source": "cache", "error": err}
             if err and ("登录已过期" in err or "未配置" in err):
                 out["auth_expired"] = True
             return out
         old = get_inventory()
         _enrich_inventory_with_steam_prices(items, old)
+        sid = _attach_inventory_links(items)
         set_inventory(items)
         _sync_inventory_protection(items)
         run_sell_phase_on_inventory_update(items)
-        return {"items": get_inventory(), "source": "live"}
-    return {"items": get_inventory(), "source": "cache"}
+        return {"items": get_inventory(), "steam_id": sid, "source": "live"}
+    cached = get_inventory()
+    sid = _attach_inventory_links(cached)
+    return {"items": cached, "steam_id": sid, "source": "cache"}
 @router.get("/api/market-prices")
 def api_market_prices():
     """统一批量市场价查询接口.

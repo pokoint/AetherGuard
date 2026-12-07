@@ -202,6 +202,16 @@ public class AccountBinder {
         }
     }
 
+    private void emitAlreadyBound(String detail) throws Exception {
+        JSONObject r = new JSONObject();
+        r.put("alreadyBound", true);
+        r.put("eresult", 29);
+        r.put("accountName", accountName == null ? "" : accountName);
+        r.put("steamid", steamid == null ? "" : steamid);
+        r.put("message", detail);
+        ok(r.toString());
+    }
+
     /** 第三步：AddAuthenticator，Steam 下发 shared_secret/identity_secret/撤销码/紧急代码 */
     private void createAuthenticator() {
         try {
@@ -216,6 +226,10 @@ public class AccountBinder {
 
             HttpResp ar = postForm(API + "ITwoFactorService/AddAuthenticator/v1?access_token=" + enc(accessToken),
                     body.toString());
+            if (ar.eresult == 29) {
+                emitAlreadyBound("该账号已绑定手机令牌（eresult=29），无法重复绑定。");
+                return;
+            }
             checkEresult(ar, "申请手机令牌");
             JSONObject a = new JSONObject(ar.body).optJSONObject("response");
             if (a == null) {
@@ -225,7 +239,11 @@ public class AccountBinder {
             int status = a.optInt("status", 0);
             String secret = a.optString("shared_secret", "");
             if (secret.isEmpty()) {
-                fail(mapAuthenticatorStatus(status, a.optString("error_message", "")));
+                if (status == 29) {
+                    emitAlreadyBound("该账号已绑定手机令牌（status=29），无法重复绑定。");
+                } else {
+                    fail(mapAuthenticatorStatus(status, a.optString("error_message", "")));
+                }
                 return;
             }
             JSONObject r = new JSONObject();
@@ -242,8 +260,71 @@ public class AccountBinder {
             r.put("recovery_codes", codes == null ? new JSONArray() : codes);
             ok(r.toString());
         } catch (Exception e) {
-            fail("生成令牌失败: " + safe(e.getMessage()));
+            String msg = safe(e.getMessage());
+            if (msg.contains("eresult=29") || msg.contains("status=29")) {
+                try {
+                    emitAlreadyBound("该账号已绑定手机令牌（eresult=29），无法重复绑定。");
+                    return;
+                } catch (Exception ignored) {}
+            }
+            fail("生成令牌失败: " + msg);
         }
+    }
+
+    /** 使用原撤销码 Rxxxxx 移除旧手机令牌后自动重新申请绑定（eresult=29 解绑重绑方案）。 */
+    public void removeAuthenticatorAndRebind(final String revocationCode) {
+        final String rev = revocationCode == null ? "" : revocationCode.trim().toUpperCase(java.util.Locale.US);
+        if (accessToken == null || accessToken.isEmpty() || steamid == null || steamid.isEmpty()) {
+            fail("登录会话已过期，请返回重新输入账号密码");
+            return;
+        }
+        if (rev.length() < 4) {
+            fail("请输入完整的撤销码（格式如 R12345）");
+            return;
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    StringBuilder body = new StringBuilder();
+                    add(body, "access_token", accessToken);
+                    add(body, "steamid", steamid);
+                    add(body, "revocation_code", rev);
+                    add(body, "revocation_reason", "1");
+                    add(body, "steamguard_scheme", "1");
+
+                    HttpResp rr = postForm(
+                            API + "ITwoFactorService/RemoveAuthenticator/v1?access_token=" + enc(accessToken),
+                            body.toString());
+                    checkEresult(rr, "移除旧令牌");
+                    JSONObject res = new JSONObject(rr.body).optJSONObject("response");
+                    if (res == null || !res.optBoolean("success", false)) {
+                        int attemptsRem = res == null ? -1 : res.optInt("revocation_attempts_remaining", -1);
+                        String extra = attemptsRem >= 0 ? ("（剩余尝试次数 " + attemptsRem + "）") : "";
+                        fail("移除旧令牌失败：请检查撤销码是否正确" + extra + "，或打开 Steam 官方令牌管理页手动移除。");
+                        return;
+                    }
+                    Thread.sleep(1500);
+                    createAuthenticator();
+                } catch (Exception e) {
+                    fail("移除旧令牌异常: " + safe(e.getMessage()));
+                }
+            }
+        }).start();
+    }
+
+    /** 用户在 Steam 官方端/网页手动移除旧令牌后，复用当前 accessToken 直接重试申请绑定。 */
+    public void retryCreateAuthenticator() {
+        if (accessToken == null || accessToken.isEmpty() || steamid == null || steamid.isEmpty()) {
+            fail("登录会话已过期，请重新输入账号密码登录");
+            return;
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                createAuthenticator();
+            }
+        }).start();
     }
 
     /** 第四步：短信码完成绑定（支持 Steam 返回 want_more 时自动推进时间窗重试） */

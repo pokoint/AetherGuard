@@ -516,6 +516,33 @@
         <button class="btn primary" id="bindSmsBtn" onclick="bindSubmitSms()">完成绑定</button>
       </div>
     </div>
+    <div id="bindAlreadyBound" style="display:none">
+      <div class="muted" id="bindAlreadyMsg" style="margin:6px 0 10px;color:var(--amber);line-height:1.6"></div>
+      <div style="background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px">
+        <div style="font-size:13px;font-weight:600;color:var(--green);margin-bottom:4px">方案 A（推荐 · 免 15 天冷却）</div>
+        <div class="muted" style="margin-bottom:8px">如果你有旧设备导出的 <code>.maFile</code> / <code>shared_secret</code>，直接导入即可，无需移除旧令牌。</div>
+        <button class="btn block" onclick="switchFromBindToImport()">去导入已有令牌</button>
+      </div>
+      <div style="background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px">
+        <div style="font-size:13px;font-weight:600;color:var(--blue);margin-bottom:4px">方案 B：输入原撤销码移除旧令牌并重新绑定</div>
+        <div class="muted" style="margin-bottom:6px">注意：移除并重绑新令牌将触发 Steam 官方 <b>15 天市场与交易冷却</b>。</div>
+        <input id="bindRevocationInput" placeholder="输入旧撤销码（如 R12345）">
+        <div class="btnrow" style="margin-top:8px">
+          <button class="btn primary" id="bindRemoveRebindBtn" onclick="bindRemoveAndRebind()">移除旧令牌并重新绑定</button>
+        </div>
+      </div>
+      <div style="background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:10px 12px">
+        <div style="font-size:13px;font-weight:600;margin-bottom:4px">方案 C：没有撤销码？去 Steam 官方移除后重试</div>
+        <div class="muted" style="margin-bottom:8px">请前往 Steam 手机端或官方网页移除验证器，再点击下方按钮直接重新获取。</div>
+        <div class="btnrow">
+          <button class="btn" onclick="openSteamTwoFactorManage()">打开 Steam 管理页</button>
+          <button class="btn primary" id="bindRetryCreateBtn" onclick="bindRetryCreate()">我已移除，重新获取</button>
+        </div>
+      </div>
+      <div class="btnrow" style="margin-top:10px">
+        <button class="btn" onclick="closeBind()">关闭</button>
+      </div>
+    </div>
     <div class="status" id="bindStatus" style="margin-top:10px"></div>
   </div>
 </div>
@@ -922,6 +949,10 @@ function openBind(){
   document.getElementById("bindLogin").style.display = "block";
   document.getElementById("bindCode").style.display = "none";
   document.getElementById("bindSms").style.display = "none";
+  var ab = document.getElementById("bindAlreadyBound");
+  if (ab) ab.style.display = "none";
+  var ri = document.getElementById("bindRevocationInput");
+  if (ri) ri.value = "";
   document.getElementById("bindCodeInput").value = "";
   document.getElementById("bindSmsInput").value = "";
   document.getElementById("bindStatus").className = "status";
@@ -935,10 +966,39 @@ function closeBind(){
   BIND_DATA = null;
 }
 function setBindBusy(busy){
-  ["bindLoginBtn","bindCodeBtn","bindSmsBtn"].forEach(function(id){
+  ["bindLoginBtn","bindCodeBtn","bindSmsBtn","bindRemoveRebindBtn","bindRetryCreateBtn"].forEach(function(id){
     var b = document.getElementById(id);
     if (b) b.disabled = !!busy;
   });
+}
+function switchFromBindToImport(){
+  closeBind();
+  openAdd();
+}
+function openSteamTwoFactorManage(){
+  try {
+    if (typeof Native !== "undefined" && Native.openExternalUrl) {
+      Native.openExternalUrl("https://store.steampowered.com/twofactor/manage");
+      return;
+    }
+  } catch(e){}
+  if (typeof window !== "undefined" && window.open) window.open("https://store.steampowered.com/twofactor/manage", "_blank");
+}
+function bindRemoveAndRebind(){
+  var rev = (document.getElementById("bindRevocationInput").value || "").trim();
+  if (!rev || rev.length < 4) { Native.toast("请先输入完整的撤销码（如 R12345）"); return; }
+  var st = document.getElementById("bindStatus");
+  st.className = "status"; st.textContent = "正在移除旧令牌并重新申请绑定…";
+  setBindBusy(true);
+  try { Native.bindRemoveAndRebind(rev); }
+  catch(e){ setBindBusy(false); st.className = "status err"; st.textContent = "调用失败: " + e; }
+}
+function bindRetryCreate(){
+  var st = document.getElementById("bindStatus");
+  st.className = "status"; st.textContent = "正在重新向 Steam 申请手机令牌…";
+  setBindBusy(true);
+  try { Native.bindRetryCreate(); }
+  catch(e){ setBindBusy(false); st.className = "status err"; st.textContent = "调用失败: " + e; }
 }
 var BIND_DATA = null;
 function bindStart(){
@@ -977,11 +1037,27 @@ function onBindResult(ok, json){
   if (!ok) { st.className = "status err"; st.textContent = json; return; }
   var r;
   try { r = JSON.parse(json); } catch(e) { st.className="status err"; st.textContent="结果解析失败"; return; }
+  if (r.alreadyBound) {
+    BIND_DATA = r;
+    document.getElementById("bindStep").textContent = "检测到账号已绑定令牌（eresult=29）";
+    document.getElementById("bindLogin").style.display = "none";
+    document.getElementById("bindCode").style.display = "none";
+    document.getElementById("bindSms").style.display = "none";
+    var ab = document.getElementById("bindAlreadyBound");
+    if (ab) ab.style.display = "block";
+    var am = document.getElementById("bindAlreadyMsg");
+    if (am) am.textContent = (r.message || "该账号已绑定手机令牌（eresult=29）。") + " Steam 不允许同时存在两个手机令牌，请选择下方方案处理：";
+    st.className = "status err";
+    st.textContent = "请导入已有 .maFile 或移除旧令牌后重新绑定";
+    return;
+  }
   if (r.needCode) {
     BIND_DATA = r;
     document.getElementById("bindStep").textContent = "步骤 2/3：输入验证码";
     document.getElementById("bindLogin").style.display = "none";
     document.getElementById("bindSms").style.display = "none";
+    var ab2 = document.getElementById("bindAlreadyBound");
+    if (ab2) ab2.style.display = "none";
     document.getElementById("bindCode").style.display = "block";
     document.getElementById("bindCodeMsg").textContent = r.message || "请输入 Steam Guard 验证码";
     st.className = "status ok"; st.textContent = "请查看邮箱/手机后输入验证码";
@@ -992,6 +1068,8 @@ function onBindResult(ok, json){
     document.getElementById("bindStep").textContent = "步骤 3/3：输入短信码完成绑定";
     document.getElementById("bindLogin").style.display = "none";
     document.getElementById("bindCode").style.display = "none";
+    var ab3 = document.getElementById("bindAlreadyBound");
+    if (ab3) ab3.style.display = "none";
     document.getElementById("bindSms").style.display = "block";
     st.className = "status ok";
     st.textContent = "令牌数据已生成，撤销码：" + (r.revocation_code || "-");

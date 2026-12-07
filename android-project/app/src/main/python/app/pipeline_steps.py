@@ -551,12 +551,16 @@ def filter_iflow_rows(
     iflow_cfg = config.get("steamdt") or config.get("iflow", {})
     exclude = pipeline_cfg.get("exclude_keywords", [])
     top_n = int(pipeline_cfg.get("iflow_top_n", 0) or 0)
-    if top_n > 0:
-        rows = rows[:top_n]
     sort_by = (iflow_cfg.get("sort_by") or "sell").strip()
     ratio_attr = _RATIO_ATTR.get(sort_by, "sell_ratio")
+    max_disc_cfg = pipeline_cfg.get("max_discount") if is_strategy_module_enabled(config, "buy", "guard.max_discount") else None
+    try:
+        max_disc_val = float(max_disc_cfg) if max_disc_cfg is not None else None
+    except (TypeError, ValueError):
+        max_disc_val = None
+
     steam_client = SteamClient()
-    filtered = []
+    candidates = []
     skipped_keyword = 0
     skipped_price = 0
     skipped_no_buff = 0
@@ -590,7 +594,7 @@ def filter_iflow_rows(
             vol = int(getattr(r, "volume", "0") or 0)
         except (ValueError, TypeError):
             vol = 0
-        filtered.append({
+        candidates.append({
             "name": getattr(r, "name", ""),
             "min_price": price,
             "goods_id": gid,
@@ -602,10 +606,27 @@ def filter_iflow_rows(
             "price_divergence_pct": getattr(r, "price_divergence_pct", None),
             "requires_live_steam_verify": bool(getattr(r, "requires_live_steam_verify", False)),
         })
+
+    # 优先按真实折扣比从低到高、销量从高到低排序，并在切 top_n 前剔除明显超比例候选以大幅提速
+    candidates.sort(key=lambda x: (x["ratio"] if x["ratio"] > 0 else 9.99, -int(x.get("daily_volume") or 0)))
+    skipped_ratio = 0
+    if max_disc_val is not None and max_disc_val > 0 and len(candidates) > 10:
+        cutoff = max_disc_val + 0.05
+        promising = [c for c in candidates if c["ratio"] <= 0 or c["ratio"] <= cutoff]
+        if promising:
+            skipped_ratio = len(candidates) - len(promising)
+            candidates = promising
+        else:
+            skipped_ratio = max(0, len(candidates) - 10)
+            candidates = candidates[:10]
+
+    filtered = candidates[:top_n] if top_n > 0 else candidates
     if log_fn:
         parts = [f"排除关键词={skipped_keyword}", f"价格无效={skipped_price}"]
+        if skipped_ratio > 0:
+            parts.append(f"超比例预筛={skipped_ratio}")
         if top_n > 0:
-            parts.append(f"取前{top_n}条")
+            parts.append(f"择优取前{top_n}条")
         parts.extend([f"非Buff链接={skipped_no_buff}", f"→ 通过 {len(filtered)} 条"])
         log_fn(f"[筛选] {' '.join(parts)}", "info")
     return filtered
@@ -894,6 +915,7 @@ def pick_stable_item(
         trend_quality_enabled,
         price_position_enabled,
     ))
+    prev_used_live_steam = False
     for i, item in enumerate(filtered):
         if is_stop_requested():
             return None, stability_failed
@@ -901,7 +923,9 @@ def pick_stable_item(
         if gid is not None and gid in excluded:
             continue
         if i > 0 and request_interval > 0:
-            jittered_sleep(request_interval)
+            # 仅上一件触发过真实 Steam 页面请求时才等待防频控间隔，纯官方 API 缓存筛选极速切换
+            jittered_sleep(request_interval if prev_used_live_steam else min(0.15, request_interval))
+        prev_used_live_steam = False
         name = item.get("name", "")
         market_hash_name = item.get("steam_market_name") or name
         # 带饰品名称前缀的日志包装，方便追踪每条日志对应哪个饰品
@@ -973,6 +997,7 @@ def pick_stable_item(
                 steam_sell_data, steam_error = _fetch_steam_sell_data(
                     market_hash_name, config, app_id=730, return_error=True
                 )
+                prev_used_live_steam = True
                 if steam_sell_data or steam_market_cooldown_remaining() <= 0:
                     rate_limit_responses = 0
                     break
@@ -1006,23 +1031,32 @@ def pick_stable_item(
                 smart_str = f"{smart_dbg:.2f}" if isinstance(smart_dbg, (int, float)) else "无"
                 item_log(f"[稳定性] Steam 卖单获取成功: {orders_count} 档 智能参考价={smart_str}", "debug")
 
-            # 2. 卖压检测
+            # 2. 卖压检测（数学校验不通过无需触发错误退避 sleep）
             if not _check_sell_pressure_precheck(
                 item, steam_sell_data, sell_pressure_threshold, pipeline_cfg, item_log
             ):
                 if gid:
                     stability_failed.add(gid)
-                if failure_delay > 0:
-                    jittered_sleep(failure_delay)
                 continue
 
-            # 3. 计算智能价和含最低手续费+汇率安全缓冲的预估税后折扣比例
+            # 3. 先用智能价做快速比例预剪枝：_adjust_ref_price_for_daily_high 只会下调参考价，
+            #    若按智能价就已经 >= max_discount，直接秒拒省去一次 Steam 历史 K 线请求。
             smart_price = steam_sell_data.get("smart_price")
             arb_eval = None
             if smart_price is not None and smart_price > 0 and plan_price and plan_price > 0:
+                quick_arb = _compute_exact_arbitrage(plan_price, smart_price, config, max_discount=float(max_discount) if max_discount is not None else None)
+                quick_ratio = (quick_arb or {}).get("effective_discount") or ((plan_price / smart_price) * STEAM_FEE_FACTOR)
+                if max_discount is not None and quick_ratio >= float(max_discount):
+                    _check_max_discount_precheck(
+                        item, gid, smart_price, quick_ratio, smart_price, plan_price, max_discount, item_log, arbitrage_eval=quick_arb
+                    )
+                    if gid:
+                        stability_failed.add(gid)
+                    continue
                 ref_price_est = _adjust_ref_price_for_daily_high(
                     market_hash_name, smart_price, config, log_fn, app_id=730
                 )
+                prev_used_live_steam = True
                 arb_eval = _compute_exact_arbitrage(plan_price, ref_price_est, config, max_discount=float(max_discount) if max_discount is not None else None)
                 est_ratio = (arb_eval or {}).get("effective_discount") or ((plan_price / ref_price_est) * STEAM_FEE_FACTOR)
 
@@ -1032,8 +1066,6 @@ def pick_stable_item(
             ):
                 if gid:
                     stability_failed.add(gid)
-                if failure_delay > 0:
-                    jittered_sleep(failure_delay)
                 continue
 
         if not history_analysis_enabled:

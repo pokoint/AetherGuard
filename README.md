@@ -1,6 +1,6 @@
 # AetherGuard — Steam 手机令牌 × AetherSwap 一体化安卓客户端
 
-[![Version](https://img.shields.io/badge/release-v1.0.0--beta.1-22B8CF)](#版本与下载)
+[![Version](https://img.shields.io/badge/release-v1.0.0--beta.2-22B8CF)](#版本与下载)
 [![Platform](https://img.shields.io/badge/Android-7.0--14%20(arm64--v8a)-10B981)](#源码构建指南)
 [![License](https://img.shields.io/badge/License-MIT-94A3B8)](LICENSE)
 
@@ -11,7 +11,7 @@
 ## 核心功能一览
 
 ### 1. Steam 手机令牌与安全防护
-- **多账号 TOTP 动态码**：支持导入 `.maFile`、WinAuth XML、`otpauth://` 链接及原始 Base64/Base32 `shared_secret`，支持账号密码直接在线绑定新验证器并保存撤销码。
+- **多账号 TOTP 动态码**：支持导入 `.maFile`、WinAuth XML、`otpauth://` 链接及原始 Base64/Base32 `shared_secret`，支持账号密码直接在线绑定新验证器并保存撤销码；若账号已绑定过旧令牌（`eresult=29`），支持一键引导导入原 `.maFile`、使用 `Rxxxxx` 撤销码解绑重绑或前往 Steam 网页解绑后一键重试。
 - **服务器时间自动校准**：自动与 Steam 服务器同步时间偏差，防止手机本地时间误差导致验证码失效。
 - **市场挂单 & 交易确认**：展示交易/市场/登录待确认详情与饰品图标，支持市场挂单批量一键允许/取消（交易报价与敏感登录保留人工二次核对）。
 - **隐私与启动保护**：支持 4–8 位 PIN 启动锁、切后台超时自动锁定、系统级防截屏遮罩（`FLAG_SECURE`）。
@@ -82,7 +82,9 @@
    cd android-project
    ./gradlew assembleRelease
    ```
-   构建产物位于 `android-project/app/build/outputs/apk/release/app-release.apk`。
+   构建产物位于 `android-project/app/build/outputs/apk/release/app-release.apk`（`python3 build_std.py` 会自动重命名为根目录 `AetherGuard.apk`）。
+
+> **升级提示（`v1.0.0-beta.2`）**：自 `v1.0.0-beta.2` 起应用已更名为 **AetherGuard** 并启用全新图标与独立 Release 签名密钥，若手机此前安装过 `beta.1` 旧签名版本，请先通过坚果云/本地加密备份好令牌数据，再**卸载旧包并全新安装**本版本 APK。
 
 ---
 

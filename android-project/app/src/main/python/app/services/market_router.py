@@ -238,13 +238,42 @@ class MarketDataRouter:
     def fetch_candidate_rows(self, config: dict) -> List[Any]:
         ds = (config or {}).get("data_source") or {}
         mode = str(ds.get("mode") or "load_balance").strip().lower()
-        sort_by = str(((config or {}).get("steamdt") or (config or {}).get("iflow") or {}).get("sort_by") or "sell")
+        iflow_cfg = (config or {}).get("steamdt") or (config or {}).get("iflow") or {}
+        sort_by = str(iflow_cfg.get("sort_by") or "sell")
+        ratio_attr = "buy_ratio" if sort_by == "buy" else "sell_ratio"
+        try:
+            max_discount = float(((config or {}).get("pipeline") or {}).get("max_discount") or 0)
+        except (TypeError, ValueError):
+            max_discount = 0.0
         csqaq_client = self._csqaq_client(config)
 
-        if not csqaq_client or mode == "steamdt":
-            rows = self._fetch_steamdt_only(config)
+        def _count_promising(rows: List[Any]) -> int:
+            if max_discount <= 0:
+                return len(rows)
+            cnt = 0
+            for r in rows:
+                try:
+                    rv = float(getattr(r, ratio_attr, 0) or 0)
+                except (TypeError, ValueError):
+                    rv = 0.0
+                if 0 < rv <= max_discount + 0.04:
+                    cnt += 1
+            return cnt
+
+        def _finalize(rows: List[Any]) -> List[Any]:
             self._prewarm_steamdt_open(rows, config)
+            self._prewarm_csqaq_batch(rows, config)
+            def _rkey(r: Any) -> float:
+                try:
+                    v = float(getattr(r, ratio_attr, 0) or 0)
+                    return v if v > 0 else 999.0
+                except (TypeError, ValueError):
+                    return 999.0
+            rows.sort(key=_rkey)
             return rows
+
+        if not csqaq_client or mode == "steamdt":
+            return _finalize(self._fetch_steamdt_only(config))
 
         if mode == "csqaq":
             with self._lock:
@@ -256,9 +285,7 @@ class MarketDataRouter:
             qaq_rows = self._fetch_csqaq_only(csqaq_client, config) if self._csqaq_available(config) else []
             self._enrich_buff_links(qaq_rows)
             rows = [r for r in qaq_rows if "buff.163.com/goods/" in str(getattr(r, "platform", ""))]
-            out_rows = rows or dt_rows
-            self._prewarm_steamdt_open(out_rows, config)
-            return out_rows
+            return _finalize(rows or dt_rows)
 
         if mode == "merge":
             dt_rows = self._fetch_steamdt_only(config)
@@ -266,8 +293,7 @@ class MarketDataRouter:
             max_diff = float(((config or {}).get("pipeline") or {}).get("max_source_price_diff_pct", 0.15) or 0.15)
             merged = self._merge_rows(dt_rows, qaq_rows, sort_by, max_diff_pct=max_diff)
             self._enrich_buff_links(merged)
-            self._prewarm_steamdt_open(merged, config)
-            return merged
+            return _finalize(merged)
 
         # load_balance mode: alternate SteamDT and CSQAQ, enriching BUFF links & failing over cleanly
         with self._lock:
@@ -282,29 +308,38 @@ class MarketDataRouter:
         if not dt_ready and qaq_ready:
             prefer_csqaq = True
 
+        max_diff = float(((config or {}).get("pipeline") or {}).get("max_source_price_diff_pct", 0.15) or 0.15)
         if prefer_csqaq:
             rows = self._fetch_csqaq_only(csqaq_client, config)
             self._enrich_buff_links(rows)
             usable = [r for r in rows if "buff.163.com/goods/" in str(getattr(r, "platform", ""))]
             if usable:
-                self._prewarm_steamdt_open(usable, config)
-                return usable
+                # 低折扣下若主源达标候选稀缺，自动补充 SteamDT 合并加速找货
+                if max_discount > 0 and _count_promising(usable) < 8 and dt_ready:
+                    dt_rows = self._fetch_steamdt_only(config)
+                    if dt_rows:
+                        usable = self._merge_rows(usable, dt_rows, sort_by, max_diff_pct=max_diff)
+                        self._enrich_buff_links(usable)
+                return _finalize(usable)
             if dt_ready:
-                dt_rows = self._fetch_steamdt_only(config)
-                self._prewarm_steamdt_open(dt_rows, config)
-                return dt_rows
+                return _finalize(self._fetch_steamdt_only(config))
             return []
 
         dt_rows = self._fetch_steamdt_only(config)
         if dt_rows:
-            self._prewarm_steamdt_open(dt_rows, config)
-            return dt_rows
+            if max_discount > 0 and _count_promising(dt_rows) < 8 and qaq_ready:
+                qaq_rows = self._fetch_csqaq_only(csqaq_client, config)
+                self._enrich_buff_links(qaq_rows)
+                usable_q = [r for r in qaq_rows if "buff.163.com/goods/" in str(getattr(r, "platform", ""))]
+                if usable_q:
+                    dt_rows = self._merge_rows(dt_rows, usable_q, sort_by, max_diff_pct=max_diff)
+                    self._enrich_buff_links(dt_rows)
+            return _finalize(dt_rows)
         if qaq_ready:
             qaq_rows = self._fetch_csqaq_only(csqaq_client, config)
             self._enrich_buff_links(qaq_rows)
             usable = [r for r in qaq_rows if "buff.163.com/goods/" in str(getattr(r, "platform", ""))]
-            self._prewarm_steamdt_open(usable, config)
-            return usable
+            return _finalize(usable)
         return []
 
     def _prewarm_steamdt_open(self, rows: List[Any], config: dict) -> None:
@@ -353,6 +388,11 @@ class MarketDataRouter:
                         bp = float(info.get("buff_sell_price") or 0)
                         if bp > 0:
                             self._buff_price_map[n] = (now, bp)
+                        eff_sp = float(getattr(r, "steam_price", 0) or 0)
+                        eff_bp = bp if bp > 0 else float(getattr(r, "min_price", 0) or 0)
+                        if eff_sp > 0 and eff_bp > 0:
+                            new_ratio = round((eff_bp / (eff_sp / STEAM_FEE_FACTOR)), 4)
+                            r.sell_ratio = str(new_ratio)
         except SteamDTOpenError as exc:
             self._inc("steamdt_open", "errors")
             if exc.status_code == 429 or exc.error_code == 429:
@@ -361,6 +401,58 @@ class MarketDataRouter:
                     self._steamdt_open_cooldown_until = time.monotonic() + _STEAMDT_OPEN_COOLDOWN_SECONDS
         except Exception:
             self._inc("steamdt_open", "errors")
+
+    def _prewarm_csqaq_batch(self, rows: List[Any], config: dict) -> None:
+        client = self._csqaq_client(config) if self._csqaq_available(config) else None
+        if not client or not rows:
+            return
+        names = [str(getattr(r, "name", "") or "").strip() for r in rows[:50] if getattr(r, "name", None)]
+        if not names:
+            return
+        self._inc("csqaq", "requests")
+        try:
+            prices = client.get_prices_by_hash_names(names)
+            if not prices:
+                return
+            self._inc("csqaq", "success")
+            now = time.monotonic()
+            with self._lock:
+                for r in rows:
+                    n = str(getattr(r, "name", "") or "").strip()
+                    info = prices.get(n)
+                    if not info:
+                        continue
+                    sp = float(info.get("steam_sell_price") or 0)
+                    bp = float(info.get("buff_sell_price") or 0)
+                    if sp > 0:
+                        self._source_quotes.setdefault(n, {})["csqaq"] = (now, sp)
+                        existing_sp = float(getattr(r, "steam_price", 0) or 0)
+                        if existing_sp > 0:
+                            diff_pct = abs(sp - existing_sp) / min(sp, existing_sp)
+                            prev_div = float(getattr(r, "price_divergence_pct", 0) or 0)
+                            setattr(r, "price_divergence_pct", round(max(diff_pct, prev_div), 4))
+                            cons_p = min(sp, existing_sp)
+                            if diff_pct > 0.35:
+                                setattr(r, "requires_live_steam_verify", True)
+                                self._divergent_items[n] = round(diff_pct, 4)
+                            r.steam_price = cons_p
+                        else:
+                            r.steam_price = sp
+                        self._feed_price_map[n] = (now, float(r.steam_price))
+                    if bp > 0:
+                        self._buff_price_map[n] = (now, bp)
+                    eff_sp = float(getattr(r, "steam_price", 0) or 0)
+                    eff_bp = bp if bp > 0 else float(getattr(r, "min_price", 0) or 0)
+                    if eff_sp > 0 and eff_bp > 0:
+                        r.sell_ratio = str(round((eff_bp / (eff_sp / STEAM_FEE_FACTOR)), 4))
+        except CsqaqError as exc:
+            self._inc("csqaq", "errors")
+            if exc.status_code == 429 or exc.code == 429:
+                self._inc("csqaq", "rate_limits")
+                with self._lock:
+                    self._csqaq_cooldown_until = time.monotonic() + _CSQAQ_COOLDOWN_SECONDS
+        except Exception:
+            self._inc("csqaq", "errors")
 
     def fetch_history_balanced(
         self,

@@ -106,6 +106,13 @@ def fetch_steamdt_rows_direct(config: dict) -> List[Any]:
     else:
         page_size = int(params.get("page_size", 200))
         target_pages = math.ceil(top_n / max(page_size, 1))
+        # 低折扣场景（<=0.82）第一页高性价比候选往往较少，多预拉第 2 页提升命中率
+        try:
+            max_disc = float(pipeline_cfg.get("max_discount") or 0)
+        except (TypeError, ValueError):
+            max_disc = 0.0
+        if 0 < max_disc <= 0.82 and target_pages < 2:
+            target_pages = 2
 
     all_rows: List[Any] = []
     start_page = int(params["page_num"])
@@ -124,8 +131,25 @@ def fetch_steamdt_rows_direct(config: dict) -> List[Any]:
         if len(page_rows) < page_size:
             break
 
-        if top_n > 0 and len(all_rows) >= top_n:
-            break
+        # 若仅为了低折扣补充第 2 页但第 1 页已含足够低折扣候选，则提前结束避免多余请求
+        if page_offset == 0 and top_n > 0 and len(all_rows) >= top_n:
+            try:
+                max_disc = float(pipeline_cfg.get("max_discount") or 0)
+            except (TypeError, ValueError):
+                max_disc = 0.0
+            if max_disc <= 0 or max_disc > 0.82:
+                break
+            ratio_attr = "buy_ratio" if sort_by == "buy" else "sell_ratio"
+            good_cnt = 0
+            for r in all_rows:
+                try:
+                    rv = float(getattr(r, ratio_attr, 0) or 0)
+                except (TypeError, ValueError):
+                    rv = 0.0
+                if 0 < rv <= max_disc + 0.03:
+                    good_cnt += 1
+            if good_cnt >= 15:
+                break
 
     return all_rows
 

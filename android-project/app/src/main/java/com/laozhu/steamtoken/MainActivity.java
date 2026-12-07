@@ -957,6 +957,18 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void bindRemoveAndRebind(String revocationCode) {
+            if (binder != null) binder.removeAuthenticatorAndRebind(revocationCode);
+            else binderResult(false, "会话已失效，请重新登录");
+        }
+
+        @JavascriptInterface
+        public void bindRetryCreate() {
+            if (binder != null) binder.retryCreateAuthenticator();
+            else binderResult(false, "会话已失效，请重新登录");
+        }
+
+        @JavascriptInterface
         public void copyText(final String text) {
             ui.post(new Runnable() {
                 @Override

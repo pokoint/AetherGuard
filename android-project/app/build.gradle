@@ -11,8 +11,8 @@ android {
         applicationId 'com.laozhu.steamtoken'
         minSdk 24
         targetSdk 34
-        versionCode 20
-        versionName '1.0.0-beta.1'
+        versionCode 21
+        versionName '1.0.0-beta.2'
 
         ndk {
             abiFilters 'arm64-v8a'
@@ -21,13 +21,19 @@ android {
 
     signingConfigs {
         release {
+            def propsFile = file('../../build-env/release-signing.properties')
+            def ksProps = new Properties()
+            if (propsFile.exists()) {
+                propsFile.withReader('UTF-8') { ksProps.load(it) }
+            }
             def ksEnv = System.getenv('KEYSTORE_FILE')
-            def localKs = file('../../build-env/debug.keystore')
-            def resolvedKs = ksEnv ? file(ksEnv) : (localKs.exists() ? localKs : file("${System.getProperty('user.home')}/.android/debug.keystore"))
+            def newKs = file('../../build-env/aetherguard-release.keystore')
+            def fallbackKs = file("${System.getProperty('user.home')}/.android/debug.keystore")
+            def resolvedKs = ksEnv ? file(ksEnv) : (newKs.exists() ? newKs : fallbackKs)
             storeFile resolvedKs
-            storePassword System.getenv('KEYSTORE_PASSWORD') ?: 'android'
-            keyAlias System.getenv('KEY_ALIAS') ?: 'debug'
-            keyPassword System.getenv('KEY_PASSWORD') ?: 'android'
+            storePassword System.getenv('KEYSTORE_PASSWORD') ?: (ksProps['storePassword'] ?: 'android')
+            keyAlias System.getenv('KEY_ALIAS') ?: (ksProps['keyAlias'] ?: 'androiddebugkey')
+            keyPassword System.getenv('KEY_PASSWORD') ?: (ksProps['keyPassword'] ?: 'android')
             enableV1Signing true
             enableV2Signing true
             enableV3Signing true

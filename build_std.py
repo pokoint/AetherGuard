@@ -70,7 +70,7 @@ def main():
     if not os.path.isfile(built_apk):
         sys.exit(f"[FATAL] 未找到构建产物: {built_apk}")
 
-    final = os.path.join(ROOT, "SteamToken.apk")
+    final = os.path.join(ROOT, "AetherGuard.apk")
     shutil.copy2(built_apk, final)
 
     java_bin = os.path.join(jdk_home, "bin", "java" + EXE)

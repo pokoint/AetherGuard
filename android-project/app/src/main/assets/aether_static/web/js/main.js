@@ -497,19 +497,29 @@ async function refreshInventory(forceRefresh = true) {
       totalValue += lowest;
       const lowestStr = lowest > 0 ? lowest.toFixed(2) : "—";
       const mhn = (it.market_hash_name || it.name || "").trim();
-      const steamUrl = mhn
+      const ctxId = it.trade_protected ? "16" : (it.contextid || "2");
+      const steamUrl = it.steam_market_url || (mhn
         ? "https://steamcommunity.com/market/listings/730/" + encodeURIComponent(mhn)
-        : "";
-      const buffUrl = mhn
+        : "");
+      const buffUrl = it.buff_search_url || (mhn
         ? "https://buff.163.com/market/csgo?tab=selling&search=" + encodeURIComponent(mhn)
-        : "";
-      const linksHtml = mhn
-        ? `<a href="${steamUrl}" target="_blank" rel="noopener" class="link-steam">Steam</a> <a href="${buffUrl}" target="_blank" rel="noopener" class="link-buff">Buff</a>`
-        : "—";
+        : "");
+      const invUrl = it.steam_inventory_url || (d.steam_id && it.assetid
+        ? `https://steamcommunity.com/profiles/${encodeURIComponent(String(d.steam_id))}/inventory/#730_${ctxId}_${encodeURIComponent(String(it.assetid))}`
+        : "");
+      const primaryUrl = invUrl || steamUrl || buffUrl;
+      const itemNameHtml = primaryUrl
+        ? `<a href="${escapeHtml(primaryUrl)}" target="_blank" rel="noopener" class="inv-ext-link" style="color:inherit;text-decoration:underline;text-decoration-style:dotted">${escapeHtml(it.name || "")}</a>`
+        : escapeHtml(it.name || "");
+      const linksHtml = [
+        invUrl ? `<a href="${escapeHtml(invUrl)}" target="_blank" rel="noopener" class="link-inv inv-ext-link" style="color:#10B981">库存</a>` : "",
+        steamUrl ? `<a href="${escapeHtml(steamUrl)}" target="_blank" rel="noopener" class="link-steam inv-ext-link">Steam</a>` : "",
+        buffUrl ? `<a href="${escapeHtml(buffUrl)}" target="_blank" rel="noopener" class="link-buff inv-ext-link">Buff</a>` : "",
+      ].filter(Boolean).join(" ") || "—";
       rowHtmls.push(`
         <tr data-assetid="${escapeHtml(String(it.assetid || ''))}" data-market-hash-name="${escapeHtml(mhn)}">
         <td><input type="checkbox" class="inv-select" aria-label="选择物品" ${it.assetid ? '' : 'disabled'}></td>
-        <td class="inv-name">${escapeHtml(it.name || "")}</td>
+        <td class="inv-name">${itemNameHtml}</td>
         <td class="mono">${escapeHtml(String(it.assetid || '—'))}</td>
         <td class="inv-links">${linksHtml}</td>
         <td>${sellHtml}</td>
@@ -520,6 +530,14 @@ async function refreshInventory(forceRefresh = true) {
       `);
     }
     tbody.innerHTML = rowHtmls.join("");
+    tbody.querySelectorAll("a.inv-ext-link").forEach((a) => {
+      a.addEventListener("click", (ev) => {
+        if (window.AndroidAether && typeof window.AndroidAether.openExternalUrl === "function") {
+          ev.preventDefault();
+          openExternalLinkUrl(a.href);
+        }
+      });
+    });
     if (typeof updateInventorySelection === "function") updateInventorySelection();
     const c = el("inv-count");
     if (c) c.textContent = items.length;
