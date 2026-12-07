@@ -1612,7 +1612,29 @@ async function importStrategyModuleFile(file) {
   }
 }
 
-let _simpleFxMeta = { currency: "CNY", symbol: "¥", fxRate: 1.0 };
+let _simpleFxMeta = { currency: "CNY", symbol: "¥", fxRate: 1.0, fxBuffer: 0.015 };
+
+function _riskTierLabel(rho) {
+  if (rho <= 0.30) return "保守";
+  if (rho <= 0.62) return "均衡";
+  if (rho <= 0.85) return "进取";
+  return "激进";
+}
+
+function _recommendedBreakevenForRisk(rho) {
+  const anchors = [
+    [0.0, 96], [0.20, 92], [0.50, 85], [0.75, 75], [0.95, 62], [1.0, 58],
+  ];
+  for (let i = 0; i < anchors.length - 1; i++) {
+    const [x0, y0] = anchors[i];
+    const [x1, y1] = anchors[i + 1];
+    if (rho >= x0 && rho <= x1) {
+      const t = (rho - x0) / Math.max(1e-9, x1 - x0);
+      return Math.round(y0 + t * (y1 - y0));
+    }
+  }
+  return 85;
+}
 
 async function refreshSimpleStrategyContext() {
   try {
@@ -1628,12 +1650,17 @@ async function refreshSimpleStrategyContext() {
     setVal("simple-min-volume", i.min_volume ?? 200);
     setVal("simple-max-price", i.max_price ?? 500);
     setVal("simple-target-balance", p.target_balance ?? 100);
+    setVal("simple-risk-tolerance", Number(p.risk_tolerance ?? 0.5).toFixed(2));
+    setVal("simple-min-breakeven", Math.round((Number(p.min_breakeven_prob ?? 0.85)) * 100));
+    const modeSel = el("strategy-engine-mode");
+    if (modeSel) modeSel.value = p.strategy_engine_mode || "smart_risk";
     const tpChk = el("simple-allow-trade-protected");
     if (tpChk) tpChk.checked = !!p.allow_trade_protected_items;
     _simpleFxMeta = {
       currency: (txRes?.account_currency || "CNY").toUpperCase(),
       symbol: txRes?.currency_symbol || "¥",
       fxRate: Number(txRes?.fx_rate || 1) || 1.0,
+      fxBuffer: Number(p.fx_safety_buffer ?? 0.015),
     };
     syncSimpleChipHighlights();
     updateSimpleFxPreview();
@@ -1647,26 +1674,49 @@ function syncSimpleChipHighlights() {
     btn.classList.toggle("btn-primary", !!matched);
     btn.classList.toggle("btn-secondary", !matched);
   });
+  const rho = Number(el("simple-risk-tolerance")?.value ?? 0.5);
+  document.querySelectorAll(".risk-chip").forEach((btn) => {
+    const matched = Math.abs(rho - Number(btn.dataset.risk)) < 0.025;
+    btn.classList.toggle("btn-primary", matched);
+    btn.classList.toggle("btn-secondary", !matched);
+  });
+  const bePct = Number(el("simple-min-breakeven")?.value ?? 85);
+  document.querySelectorAll(".prob-chip").forEach((btn) => {
+    const matched = Math.abs(bePct - Number(btn.dataset.be)) < 0.5;
+    btn.classList.toggle("btn-primary", matched);
+    btn.classList.toggle("btn-secondary", !matched);
+  });
 }
 
 function updateSimpleFxPreview() {
-  const box = el("simple-fx-preview");
-  if (!box) return;
   const disc = Math.max(0.1, Math.min(1.0, Number(el("simple-max-discount")?.value) || 0.85));
   const maxP = Number(el("simple-max-price")?.value) || 500;
-  const netCnyNeeded = 100 / disc;
-  const listCnyNeeded = netCnyNeeded * 1.15;
+  const rho = Math.max(0, Math.min(1, Number(el("simple-risk-tolerance")?.value ?? 0.5)));
+  const bePct = Math.max(50, Math.min(99, Number(el("simple-min-breakeven")?.value ?? 85)));
+  const lossPct = Math.max(1, 100 - bePct);
+
+  const rhoLbl = el("simple-risk-tolerance-val");
+  if (rhoLbl) rhoLbl.textContent = `${rho.toFixed(2)}（${_riskTierLabel(rho)}）`;
+  const probLbl = el("simple-prob-readout");
+  if (probLbl) probLbl.textContent = `保本 ≥ ${bePct}% · 亏损 ≤ ${lossPct}%`;
+
+  const box = el("simple-fx-preview");
+  if (!box) return;
   const cur = _simpleFxMeta.currency || "CNY";
   const sym = _simpleFxMeta.symbol || "¥";
   const fx = _simpleFxMeta.fxRate || 1.0;
+  const fxMul = cur !== "CNY" ? (1 + (_simpleFxMeta.fxBuffer || 0.015)) : 1.0;
+  const netCnyNeeded = (100 * fxMul) / disc;
+  const listCnyNeeded = netCnyNeeded * 1.15;
+  const modeText = (el("strategy-engine-mode")?.value || "smart_risk") === "smart_risk" ? "智能概率风控" : "传统硬规则";
+
   if (cur === "CNY" || !fx || fx <= 0) {
-    box.textContent = `当前账户币种 CNY：按 ${disc.toFixed(2)} 折估算，在 BUFF 购入 ¥100 饰品需 Steam 挂售 ≥ ¥${listCnyNeeded.toFixed(2)}（税后到手 ≈ ¥${netCnyNeeded.toFixed(2)}）；单件上限 ¥${maxP.toFixed(0)}。`;
+    box.textContent = `【${modeText}】账户币种 CNY · 目标折扣 ${disc.toFixed(2)}（BUFF ¥100 需 Steam ≥ ¥${listCnyNeeded.toFixed(2)}）· 保本 ≥ ${bePct}%（允许亏损 ≤ ${lossPct}%）· 风险系数 ${rho.toFixed(2)} · 单件上限 ¥${maxP.toFixed(0)}。`;
     return;
   }
   const listLocal = listCnyNeeded / fx;
-  const netLocal = netCnyNeeded / fx;
   const maxPLocal = maxP / fx;
-  box.textContent = `当前账户币种 ${cur}（1 ${cur} ≈ ¥${fx.toFixed(2)}）：按 ${disc.toFixed(2)} 折估算，BUFF ¥100 饰品需 Steam 挂售 ≥ ${sym}${listLocal.toFixed(2)}（税后到手 ${sym}${netLocal.toFixed(2)} ≈ ¥${netCnyNeeded.toFixed(2)}）；单件上限 ¥${maxP.toFixed(0)} ≈ ${sym}${maxPLocal.toFixed(2)}。`;
+  box.textContent = `【${modeText}】账户币种 ${cur}（1 ${cur} ≈ ¥${fx.toFixed(2)}，含 ${(_simpleFxMeta.fxBuffer * 100).toFixed(1)}% 汇率缓冲）· 目标折扣 ${disc.toFixed(2)}（BUFF ¥100 需 Steam ≥ ${sym}${listLocal.toFixed(2)}）· 保本 ≥ ${bePct}% / 亏损 ≤ ${lossPct}% · 风险系数 ${rho.toFixed(2)} · 单件上限 ${sym}${maxPLocal.toFixed(2)}。`;
 }
 
 async function applySimpleStrategy() {
@@ -1675,6 +1725,11 @@ async function applySimpleStrategy() {
   const minVol = parseInt(el("simple-min-volume")?.value, 10);
   const maxPrice = Number(el("simple-max-price")?.value);
   const targetBal = Number(el("simple-target-balance")?.value);
+  const rho = Number(el("simple-risk-tolerance")?.value ?? 0.5);
+  const bePct = Number(el("simple-min-breakeven")?.value ?? 85);
+  const minBeProb = Number((bePct / 100).toFixed(4));
+  const maxLossProb = Number((1 - minBeProb).toFixed(4));
+  const engineMode = el("strategy-engine-mode")?.value || "smart_risk";
   const allowTradeProtected = !!el("simple-allow-trade-protected")?.checked;
   if (!Number.isFinite(disc) || disc <= 0 || disc > 1) {
     toast("参数有误", "折扣比例须在 (0, 1] 之间");
@@ -1684,7 +1739,7 @@ async function applySimpleStrategy() {
     toast("参数有误", "日销量、单件金额上限与总预算必须大于 0");
     return;
   }
-  if (statusEl) statusEl.textContent = "正在保存并应用简易策略配置…";
+  if (statusEl) statusEl.textContent = "正在保存并应用风控策略配置…";
   try {
     const r = await fetchJson(API + "/config", {
       method: "POST",
@@ -1695,6 +1750,10 @@ async function applySimpleStrategy() {
             max_discount: disc,
             target_balance: targetBal,
             allow_trade_protected_items: allowTradeProtected,
+            strategy_engine_mode: engineMode,
+            risk_tolerance: rho,
+            min_breakeven_prob: minBeProb,
+            max_loss_prob: maxLossProb,
           },
         },
       }),
@@ -1725,12 +1784,75 @@ async function applySimpleStrategy() {
     } catch (_) {}
 
     if (typeof loadConfig === "function") await loadConfig();
-    if (statusEl) statusEl.textContent = `已生效：最高折扣 ${disc.toFixed(2)} · 最低日销 ${minVol} · 单件 ≤ ¥${maxPrice} · 预算 ¥${targetBal}`;
-    toast("简易选品配置已生效", `折扣 ${disc.toFixed(2)} · 日销≥${minVol} · 预算 ¥${targetBal}`);
+    if (statusEl) {
+      statusEl.textContent = `已生效（${engineMode === "smart_risk" ? "智能概率风控" : "传统规则"}）：最高折扣 ${disc.toFixed(2)} · 风险系数 ${rho.toFixed(2)} · 保本 ≥ ${bePct}%（亏 ≤ ${100 - bePct}%）· 日销 ≥ ${minVol} · 预算 ¥${targetBal}`;
+    }
+    toast("风控策略已生效", `折扣 ${disc.toFixed(2)} · 保本≥${bePct}% · 预算 ¥${targetBal}`);
     await loadStrategies(true);
   } catch (e) {
     if (statusEl) statusEl.textContent = "保存失败: " + (e.message || e);
     toast("保存失败", e.message || "");
+  }
+}
+
+async function previewRiskCandidates() {
+  const box = el("simple-risk-preview-box");
+  const sumEl = el("simple-risk-preview-summary");
+  const tbody = el("simple-risk-preview-tbody");
+  const btn = el("btn-preview-risk-candidates");
+  if (!box || !tbody) return;
+  const disc = Number(el("simple-max-discount")?.value || 0.85);
+  const rho = Number(el("simple-risk-tolerance")?.value ?? 0.5);
+  const minBe = Number(el("simple-min-breakeven")?.value ?? 85) / 100;
+  const minVol = parseInt(el("simple-min-volume")?.value || "200", 10);
+  const maxPrice = Number(el("simple-max-price")?.value || 500);
+  box.classList.remove("hidden");
+  if (sumEl) sumEl.textContent = "正在拉取实时行情与 30 天 K 线并计算保本/亏损概率…";
+  tbody.innerHTML = "";
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetchJson(API + "/strategies/risk_preview", {
+      method: "POST",
+      body: JSON.stringify({
+        max_discount: disc,
+        risk_tolerance: rho,
+        min_breakeven_prob: minBe,
+        min_volume: minVol,
+        max_price: maxPrice,
+        limit: 8,
+      }),
+    });
+    if (!res.ok) throw new Error(res.error || "试算失败");
+    const s = res.summary || {};
+    if (sumEl) {
+      sumEl.textContent = `已拉取 ${s.fetched || 0} 条 · 抽样评估前 ${s.evaluated || 0} 条 · 通过 ${s.passed || 0} 条 · 样本平均保本几率 ${((s.avg_breakeven_prob || 0) * 100).toFixed(1)}% / 亏损概率 ${((s.avg_loss_prob || 0) * 100).toFixed(1)}%（账户币种 ${res.account_currency || "CNY"}）`;
+    }
+    const items = res.items || [];
+    if (!items.length) {
+      tbody.innerHTML = `<tr><td colspan="5" style="padding:10px;color:var(--text-muted,#9aa6b8)">当前条件下暂无可评估的候选饰品，可适当放宽折扣或降低日销量要求。</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = items.map((it) => {
+      const be = it.breakeven_prob != null ? `${(it.breakeven_prob * 100).toFixed(1)}%` : "-";
+      const lp = it.loss_prob != null ? `${(it.loss_prob * 100).toFixed(1)}%` : "-";
+      const vol = it.daily_volatility != null ? `${(it.daily_volatility * 100).toFixed(1)}%` : "-";
+      const discNow = it.effective_discount != null ? it.effective_discount.toFixed(3) : "-";
+      const discExp = it.expected_discount != null ? it.expected_discount.toFixed(3) : "-";
+      const badge = it.passed
+        ? `<span style="color:#10b981;font-weight:600">✓ 通过 (${Number(it.composite_score || 0).toFixed(0)}分)</span>`
+        : `<span style="color:#f59e0b">${escHtml(it.reason || "未达标")}</span>`;
+      return `<tr style="border-bottom:1px solid rgba(255,255,255,0.06)">
+        <td style="padding:6px 4px"><strong>${escHtml(it.name || "")}</strong><br><span style="color:var(--text-muted,#9aa6b8)">Buff ¥${it.buff_price} / Steam ¥${it.steam_price} · 日销${it.daily_volume || 0}</span></td>
+        <td style="padding:6px 4px">${discNow}<br><span style="color:var(--text-muted,#9aa6b8)">期望 ${discExp}</span></td>
+        <td style="padding:6px 4px"><span style="color:#10b981;font-weight:600">${be}</span><br><span style="color:#ef4444">亏 ${lp}</span></td>
+        <td style="padding:6px 4px">${vol}<br><span style="color:var(--text-muted,#9aa6b8)">${escHtml(it.trend_label || "-")} · ${escHtml(it.risk_level || "-")}</span></td>
+        <td style="padding:6px 4px">${badge}</td>
+      </tr>`;
+    }).join("");
+  } catch (e) {
+    if (sumEl) sumEl.textContent = "试算失败: " + (e.message || e);
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -1745,13 +1867,40 @@ function bindStrategyEvents() {
       }
     });
   });
-  ["simple-max-discount", "simple-min-volume", "simple-max-price", "simple-target-balance"].forEach((id) => {
+  document.querySelectorAll(".risk-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const rInp = el("simple-risk-tolerance");
+      const bInp = el("simple-min-breakeven");
+      if (rInp) rInp.value = btn.dataset.risk;
+      if (bInp && btn.dataset.be) bInp.value = btn.dataset.be;
+      syncSimpleChipHighlights();
+      updateSimpleFxPreview();
+    });
+  });
+  document.querySelectorAll(".prob-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const bInp = el("simple-min-breakeven");
+      if (bInp && btn.dataset.be) bInp.value = btn.dataset.be;
+      syncSimpleChipHighlights();
+      updateSimpleFxPreview();
+    });
+  });
+  el("simple-risk-tolerance")?.addEventListener("input", (e) => {
+    const rho = Number(e.target.value ?? 0.5);
+    const bInp = el("simple-min-breakeven");
+    if (bInp) bInp.value = _recommendedBreakevenForRisk(rho);
+    syncSimpleChipHighlights();
+    updateSimpleFxPreview();
+  });
+  ["simple-max-discount", "simple-min-breakeven", "simple-min-volume", "simple-max-price", "simple-target-balance"].forEach((id) => {
     el(id)?.addEventListener("input", () => {
       syncSimpleChipHighlights();
       updateSimpleFxPreview();
     });
   });
+  el("strategy-engine-mode")?.addEventListener("change", updateSimpleFxPreview);
   el("btn-apply-simple-strategy")?.addEventListener("click", applySimpleStrategy);
+  el("btn-preview-risk-candidates")?.addEventListener("click", previewRiskCandidates);
   refreshSimpleStrategyContext();
   document.querySelectorAll(".strategy-tab").forEach((btn) => {
     btn.addEventListener("click", () => switchStrategyView(btn.dataset.strategyView));

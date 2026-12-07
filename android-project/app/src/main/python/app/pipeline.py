@@ -445,9 +445,17 @@ def _run_pipeline(config: dict) -> None:
     sort_labels = {"sell": "最优寄售", "buy": "最优求购"}
     sort_desc = sort_labels.get(sort_by, sort_by)
     retry_interval = int(pipeline_cfg.get("retry_interval_seconds", DEFAULT_RETRY_INTERVAL_SECONDS))
+    eng_mode = str(pipeline_cfg.get("strategy_engine_mode") or "smart_risk").strip().lower()
+    if eng_mode == "smart_risk":
+        rtol = float(pipeline_cfg.get("risk_tolerance", 0.5))
+        mbe = float(pipeline_cfg.get("min_breakeven_prob", 0.85))
+        mlp = max(0.0, 1.0 - mbe)
+        eng_desc = f"智能概率风控(风险系数={rtol:.2f}, 保本≥{mbe*100:.0f}%, 亏≤{mlp*100:.0f}%)"
+    else:
+        eng_desc = "传统多指标规则"
     ctx.log(
         f"配置: 目标余额={target}, 排除关键词={exclude}, 最高折扣={max_discount}, "
-        f"排序={sort_desc}({sort_by}), 无符合时{retry_interval}秒后重试",
+        f"引擎={eng_desc}, 排序={sort_desc}({sort_by}), 无符合时{retry_interval}秒后重试",
         "info",
     )
     if ctx.verbose:

@@ -49,7 +49,7 @@ public class AetherService extends Service {
     private static final String PREFS_BUFF = "buff_web_session";
     private static final String PREFS_STEAM = "steam_web_session";
     private static final String ASSET_VER_PREF = "aether_static_ver";
-    private static final int STATIC_VERSION = 9;
+    private static final int STATIC_VERSION = 10;
 
     private static final Object PY_LOCK = new Object();
     private static final Object DIAG_LOCK = new Object();

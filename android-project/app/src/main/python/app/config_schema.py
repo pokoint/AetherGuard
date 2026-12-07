@@ -90,6 +90,10 @@ DEFAULTS = {
         "fx_safety_buffer": 0.015,
         "max_source_price_diff_pct": 0.15,
         "allow_trade_protected_items": False,
+        "strategy_engine_mode": "smart_risk",
+        "risk_tolerance": 0.5,
+        "min_breakeven_prob": 0.85,
+        "max_loss_prob": 0.15,
     },
     "inventory": {
         "refresh_seconds": 600,
@@ -225,6 +229,28 @@ def _validate_ranges(cfg: dict) -> dict:
         if not (0 < v <= 1):
             warnings.warn(f"[config] pipeline.max_discount={v} 超出范围(0,1]，已修正为 {min(max(v, 0.001), 1.0):.4g}")
             pipe["max_discount"] = min(max(v, 0.001), 1.0)
+
+    mode = str(pipe.get("strategy_engine_mode") or "smart_risk").strip().lower()
+    if mode not in {"smart_risk", "legacy_rules"}:
+        mode = "smart_risk"
+    pipe["strategy_engine_mode"] = mode
+
+    if isinstance(pipe.get("risk_tolerance"), (int, float)) and not isinstance(pipe.get("risk_tolerance"), bool):
+        pipe["risk_tolerance"] = round(max(0.0, min(1.0, float(pipe["risk_tolerance"]))), 4)
+    else:
+        pipe["risk_tolerance"] = 0.5
+
+    if isinstance(pipe.get("min_breakeven_prob"), (int, float)) and not isinstance(pipe.get("min_breakeven_prob"), bool):
+        be = max(0.5, min(0.99, float(pipe["min_breakeven_prob"])))
+        pipe["min_breakeven_prob"] = round(be, 4)
+        pipe["max_loss_prob"] = round(1.0 - be, 4)
+    elif isinstance(pipe.get("max_loss_prob"), (int, float)) and not isinstance(pipe.get("max_loss_prob"), bool):
+        lp = max(0.01, min(0.50, float(pipe["max_loss_prob"])))
+        pipe["max_loss_prob"] = round(lp, 4)
+        pipe["min_breakeven_prob"] = round(1.0 - lp, 4)
+    else:
+        pipe["min_breakeven_prob"] = 0.85
+        pipe["max_loss_prob"] = 0.15
 
     if isinstance(stab.get("cv_threshold"), (int, float)):
         v = stab["cv_threshold"]

@@ -1,6 +1,6 @@
 # AetherGuard — Steam 手机令牌 × AetherSwap 一体化安卓客户端
 
-[![Version](https://img.shields.io/badge/release-v1.0.0--beta.2-22B8CF)](#版本与下载)
+[![Version](https://img.shields.io/badge/release-v1.0.0--beta.3-22B8CF)](#版本与下载)
 [![Platform](https://img.shields.io/badge/Android-7.0--14%20(arm64--v8a)-10B981)](#源码构建指南)
 [![License](https://img.shields.io/badge/License-MIT-94A3B8)](LICENSE)
 
@@ -20,7 +20,7 @@
 ### 2. 内嵌 AetherSwap 引擎（Chaquopy Python 3.12）
 - **真机本地独立运行**：内置 Python 3.12 运行时与 FastAPI + SQLModel + SQLite 服务，由 Android 前台保活服务监听本地端口 `127.0.0.1:28472`。
 - **双端凭证一键同步**：内置 Steam 与网易 BUFF 授权网页，自动校验 JWT `sub` 防串号，支持一键同步令牌三件套、Steam Cookie 与 BUFF 会话到 AetherSwap。
-- **多数据源负载均衡**：支持 **SteamDT** + **CSQAQ** 官方免费 API 与 Steam 市场三端联合调度；内置网页向导引导获取双平台 Key，支持 CSQAQ 自动 IP 绑定与限流冷却保护，缓解 Steam HTTP 429 限流。
+- **智能概率风控选品引擎（`smart_risk`）**：告别繁琐的传统多指标硬拦截，只需设置目标税后折扣率、波动风险承受系数与保本/亏损概率门槛，引擎自动结合 30 天日级对数波动率、14 天趋势漂移与回归锚定价格，实时测算每件饰品的**保本几率**与**亏损概率**，并支持一键试算实时候选列表。
 - **7 天交易保护与异常撤回监测**：
   - 自动识别 CS2 `contextid=16` 及交易保护文案，处于 7 天保护期内的饰品禁止自动上架与手动标记出售。
   - 策略中心提供「允许购买受 7 天交易保护限制的商品」开关；实时核对库存消失状态以标记疑似撤回订单，确保仪表盘与操作记录数据准确。

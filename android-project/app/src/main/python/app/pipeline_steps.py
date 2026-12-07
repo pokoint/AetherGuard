@@ -787,11 +787,11 @@ def _build_buy_strategy_outputs(
         orders = steam_sell_data.get("sell_orders") or []
         daily_volume = int(item.get("daily_volume", 0) or 0)
         sell_pressure = None
-        if daily_volume > 0 and orders:
+        if daily_volume > 0 and orders and not steam_sell_data.get("is_synthetic_depth"):
             try:
                 n = int((pipeline_cfg or {}).get("sell_pressure_orders_n", 5) or 5)
                 top_orders = orders[:max(1, n)]
-                volume = sum(int(o.get("quantity", 0) or 0) for o in top_orders if isinstance(o, dict))
+                volume = sum(int(o[1]) if isinstance(o, (list, tuple)) and len(o) >= 2 else int(o.get("quantity", 0) or 0) for o in top_orders)
                 sell_pressure = volume / daily_volume
             except Exception:
                 sell_pressure = None
@@ -922,10 +922,11 @@ def pick_stable_item(
         gid = item.get("goods_id")
         if gid is not None and gid in excluded:
             continue
+        last_used_live_steam = prev_used_live_steam
+        prev_used_live_steam = False
         if i > 0 and request_interval > 0:
             # 仅上一件触发过真实 Steam 页面请求时才等待防频控间隔，纯官方 API 缓存筛选极速切换
-            jittered_sleep(request_interval if prev_used_live_steam else min(0.15, request_interval))
-        prev_used_live_steam = False
+            jittered_sleep(request_interval if last_used_live_steam else min(0.15, request_interval))
         name = item.get("name", "")
         market_hash_name = item.get("steam_market_name") or name
         # 带饰品名称前缀的日志包装，方便追踪每条日志对应哪个饰品
@@ -941,6 +942,7 @@ def pick_stable_item(
             if not _wait_for_steam_cooldown(is_stop_requested, item_log, f"({i+1}/{n}) {name}"):
                 return None, stability_failed
         pipeline_cfg = config.get("pipeline", {})
+        engine_mode = str(pipeline_cfg.get("strategy_engine_mode") or "smart_risk").strip().lower()
         verbose_detail = bool(pipeline_cfg.get("verbose_debug", False))
         if item_log and verbose_detail:
             item_log(f"[稳定性] 开始预检 ({i+1}/{n}) Buff参考价={item.get('min_price')} 比例={item.get('ratio')}", "debug")
@@ -1053,12 +1055,16 @@ def pick_stable_item(
                     if gid:
                         stability_failed.add(gid)
                     continue
-                ref_price_est = _adjust_ref_price_for_daily_high(
-                    market_hash_name, smart_price, config, log_fn, app_id=730
-                )
-                prev_used_live_steam = True
-                arb_eval = _compute_exact_arbitrage(plan_price, ref_price_est, config, max_discount=float(max_discount) if max_discount is not None else None)
-                est_ratio = (arb_eval or {}).get("effective_discount") or ((plan_price / ref_price_est) * STEAM_FEE_FACTOR)
+                if engine_mode == "smart_risk":
+                    ref_price_est = smart_price
+                    arb_eval = quick_arb
+                    est_ratio = quick_ratio
+                else:
+                    ref_price_est = _adjust_ref_price_for_daily_high(
+                        market_hash_name, smart_price, config, log_fn, app_id=730
+                    )
+                    arb_eval = _compute_exact_arbitrage(plan_price, ref_price_est, config, max_discount=float(max_discount) if max_discount is not None else None)
+                    est_ratio = (arb_eval or {}).get("effective_discount") or ((plan_price / ref_price_est) * STEAM_FEE_FACTOR)
 
             # 4. 最高折扣与多币种汇率适合度检测
             if not _check_max_discount_precheck(
@@ -1132,9 +1138,14 @@ def pick_stable_item(
         if raw and isinstance(raw, dict):
             history = raw.get("history")
             currency = raw.get("currency")
+            hist_src = str(raw.get("source") or "").lower()
+            if hist_src not in {"csqaq", "steamdt", "csqaq_official", "steamdt_official"}:
+                prev_used_live_steam = True
         else:
             history = raw if isinstance(raw, list) else None
             currency = None
+            if history is not None:
+                prev_used_live_steam = True
         if not history:
             if gid:
                 stability_failed.add(gid)
@@ -1145,57 +1156,98 @@ def pick_stable_item(
                 jittered_sleep(failure_delay)
             continue
 
-        # 利润特别大时适当放宽价格分位限制
-        dyn_price_percentile_ceil = float(stability_cfg.get("price_percentile_ceil", 0.8)) if price_position_enabled else 999.0
-        if est_ratio is not None and est_ratio > 0 and max_discount is not None:
-            max_discount_float = float(max_discount)
-            huge_offset = float(pipeline_cfg.get("huge_profit_offset", 0.05))
-            huge_ratio = max_discount_float - huge_offset
-            high_ratio = max_discount_float - (huge_offset / 2.0)
-            if est_ratio < huge_ratio:
-                dyn_price_percentile_ceil = 0.88
+        if engine_mode == "smart_risk":
+            from analysis.risk_model import evaluate_item_risk, format_risk_log
+            risk_tol = float(pipeline_cfg.get("risk_tolerance", 0.5))
+            min_be_prob = float(pipeline_cfg.get("min_breakeven_prob", 0.85))
+            risk_res = evaluate_item_risk(
+                history,
+                float(item.get("min_price") or 0),
+                float(smart_price or 0),
+                max_discount=float(max_discount) if max_discount is not None else 0.90,
+                risk_tolerance=risk_tol,
+                min_breakeven_prob=min_be_prob,
+                daily_volume=int(item.get("daily_volume", 0) or 0),
+                account_currency=_active_account_currency(),
+                fx_safety_buffer=pipeline_cfg.get("fx_safety_buffer"),
+                trade_protected=False,
+                days=stability_days,
+                currency=currency,
+            )
+            item["_risk_eval"] = risk_res
+            report = {
+                "valid": bool(risk_res.get("valid")),
+                "is_stable": bool(risk_res.get("passed")),
+                "msg": risk_res.get("reason") or "验证通过",
+                "status": risk_res.get("trend_label", "平稳"),
+                "cv": risk_res.get("cv30", 0.0),
+                "r_squared": risk_res.get("trend_r2", 0.0),
+                "slope": risk_res.get("raw_daily_drift", 0.0),
+                "avg": risk_res.get("avg", 0.0),
+                "ma7": risk_res.get("ema7", 0.0),
+                "ma30": risk_res.get("ema30", 0.0),
+                "risk_eval": risk_res,
+            }
+            if not risk_res.get("valid"):
+                if gid:
+                    stability_failed.add(gid)
                 if item_log:
-                    item_log(f"[稳定性] 检测到巨额预期利润 (比例={est_ratio:.4f} < {huge_ratio:.4f})，放宽价格分位点限制至 {dyn_price_percentile_ceil}", "info")
-            elif est_ratio < high_ratio:
-                dyn_price_percentile_ceil = max(dyn_price_percentile_ceil, 0.85)
+                    item_log(f"[风控] 样本异常: {risk_res.get('reason', '无效')}，试下一个", "warn")
+                continue
+            if not risk_res.get("passed"):
+                if gid:
+                    stability_failed.add(gid)
                 if item_log:
-                    item_log(f"[稳定性] 检测到极高预期利润 (比例={est_ratio:.4f} < {high_ratio:.4f})，放宽价格分位点限制至 {dyn_price_percentile_ceil}", "info")
+                    item_log(f"[风控]   ✗ 拦截: {risk_res.get('reason')} | {format_risk_log(risk_res)}", "warn")
+                continue
+        else:
+            # 利润特别大时适当放宽价格分位限制
+            dyn_price_percentile_ceil = float(stability_cfg.get("price_percentile_ceil", 0.8)) if price_position_enabled else 999.0
+            if est_ratio is not None and est_ratio > 0 and max_discount is not None:
+                max_discount_float = float(max_discount)
+                huge_offset = float(pipeline_cfg.get("huge_profit_offset", 0.05))
+                huge_ratio = max_discount_float - huge_offset
+                high_ratio = max_discount_float - (huge_offset / 2.0)
+                if est_ratio < huge_ratio:
+                    dyn_price_percentile_ceil = 0.88
+                    if item_log:
+                        item_log(f"[稳定性] 检测到巨额预期利润 (比例={est_ratio:.4f} < {huge_ratio:.4f})，放宽价格分位点限制至 {dyn_price_percentile_ceil}", "info")
+                elif est_ratio < high_ratio:
+                    dyn_price_percentile_ceil = max(dyn_price_percentile_ceil, 0.85)
+                    if item_log:
+                        item_log(f"[稳定性] 检测到极高预期利润 (比例={est_ratio:.4f} < {high_ratio:.4f})，放宽价格分位点限制至 {dyn_price_percentile_ceil}", "info")
 
-        report = analyzer.analyze(
-            history,
-            days=stability_days,
-            currency=currency,
-            cv_threshold=cv_threshold if volatility_enabled else 999.0,
-            r2_threshold=r2_threshold if trend_quality_enabled else 2.0,
-            min_daily_trades=min_daily_trades if history_data_enabled else 0,
-            current_price=smart_price,
-            price_percentile_ceil=dyn_price_percentile_ceil,
-            r2_rising_threshold=float(stability_cfg.get("r2_rising_threshold", 0.8)) if trend_quality_enabled else -1.0,
-            slope_pct_ceil=float(stability_cfg.get("slope_pct_ceil", 0.01)) if trend_quality_enabled else 999.0,
-            ma_deviation_ceil=float(stability_cfg.get("ma_deviation_ceil", 1.1)) if price_position_enabled else 999.0,
-            last_price_ma30_ceil=float(stability_cfg.get("last_price_ma30_ceil", 1.05)) if price_position_enabled else 999.0,
-            slope_stable_floor=float(stability_cfg.get("slope_stable_floor", -0.015)) if trend_quality_enabled else -999.0,
-            price_percentile_ceil_rising=float(stability_cfg.get("price_percentile_ceil_rising", 0.5)) if price_position_enabled else 999.0,
-            use_vwap=bool(stability_cfg.get("use_vwap", True)),
-            daily_volume=int(item.get("daily_volume", 0) or 0),
-            is_aggregated_series=bool(raw.get("is_aggregated")) if isinstance(raw, dict) else None,
-        )
-        if smart_price is not None and not report.get("valid"):
-            if gid:
-                stability_failed.add(gid)
-            if item_log:
-                item_log(f"[稳定性] 分析异常: {report.get('msg', '无效')}，试下一个", "warn")
-            if failure_delay > 0:
-                jittered_sleep(failure_delay)
-            continue
+            report = analyzer.analyze(
+                history,
+                days=stability_days,
+                currency=currency,
+                cv_threshold=cv_threshold if volatility_enabled else 999.0,
+                r2_threshold=r2_threshold if trend_quality_enabled else 2.0,
+                min_daily_trades=min_daily_trades if history_data_enabled else 0,
+                current_price=smart_price,
+                price_percentile_ceil=dyn_price_percentile_ceil,
+                r2_rising_threshold=float(stability_cfg.get("r2_rising_threshold", 0.8)) if trend_quality_enabled else -1.0,
+                slope_pct_ceil=float(stability_cfg.get("slope_pct_ceil", 0.01)) if trend_quality_enabled else 999.0,
+                ma_deviation_ceil=float(stability_cfg.get("ma_deviation_ceil", 1.1)) if price_position_enabled else 999.0,
+                last_price_ma30_ceil=float(stability_cfg.get("last_price_ma30_ceil", 1.05)) if price_position_enabled else 999.0,
+                slope_stable_floor=float(stability_cfg.get("slope_stable_floor", -0.015)) if trend_quality_enabled else -999.0,
+                price_percentile_ceil_rising=float(stability_cfg.get("price_percentile_ceil_rising", 0.5)) if price_position_enabled else 999.0,
+                use_vwap=bool(stability_cfg.get("use_vwap", True)),
+                daily_volume=int(item.get("daily_volume", 0) or 0),
+                is_aggregated_series=bool(raw.get("is_aggregated")) if isinstance(raw, dict) else None,
+            )
+            if smart_price is not None and not report.get("valid"):
+                if gid:
+                    stability_failed.add(gid)
+                if item_log:
+                    item_log(f"[稳定性] 分析异常: {report.get('msg', '无效')}，试下一个", "warn")
+                continue
 
-        if not report.get("is_stable"):
-            _log_stability_rejection(report, stability_cfg, smart_price, item_log)
-            if gid:
-                stability_failed.add(gid)
-            if failure_delay > 0:
-                jittered_sleep(failure_delay)
-            continue
+            if not report.get("is_stable"):
+                _log_stability_rejection(report, stability_cfg, smart_price, item_log)
+                if gid:
+                    stability_failed.add(gid)
+                continue
         if smart_price is None and not need_steam:
             steam_sell_data = _fetch_steam_sell_data(market_hash_name, config, app_id=730)
             smart_price = steam_sell_data.get("smart_price") if steam_sell_data else None
@@ -1212,8 +1264,6 @@ def pick_stable_item(
         ):
             if gid:
                 stability_failed.add(gid)
-            if failure_delay > 0:
-                jittered_sleep(failure_delay)
             continue
         if not _passes_final_buff_precheck(
             item,
@@ -1236,6 +1286,7 @@ def pick_stable_item(
                 live_data, _live_err = _fetch_steam_sell_data(
                     market_hash_name, config, app_id=730, return_error=True
                 )
+                prev_used_live_steam = True
                 if live_data and live_data.get("sell_orders"):
                     if not _check_sell_pressure_precheck(item, live_data, sell_pressure_threshold, pipeline_cfg, item_log):
                         if gid:
@@ -1259,16 +1310,20 @@ def pick_stable_item(
             elif item_log:
                 item_log("[稳定性] Steam 限流冷却中，按官方 API 保守参考价放行最终买前校验", "info")
         if item_log:
-            st = report.get("status", "")
-            sl = report.get("slope", 0)
-            r2 = report.get("r_squared", 0)
-            pp = report.get("price_percentile")
-            pp_str = f" 分位={pp:.2f}" if pp is not None else ""
-            smart_str = f" 智能选价={smart_price:.2f}" if smart_price is not None else ""
-            ma_str = f" EMA7={report.get('ma7',0):.2f} EMA30={report.get('ma30',0):.2f}"
-            bb_upper = report.get("bb_upper")
-            bb_str = f" BB+={bb_upper:.2f}" if bb_upper is not None else ""
-            item_log(f"[稳定性] ✓ 通过 status={st} cv={report.get('cv',0):.3f} R2={r2:.3f} 均价={report.get('avg',0):.2f} slope={sl:.4f}{ma_str}{bb_str}{smart_str}{pp_str}，选定本件", "info")
+            if engine_mode == "smart_risk" and item.get("_risk_eval"):
+                from analysis.risk_model import format_risk_log
+                item_log(f"[风控] ✓ 通过 {format_risk_log(item['_risk_eval'])}，选定本件", "info")
+            else:
+                st = report.get("status", "")
+                sl = report.get("slope", 0)
+                r2 = report.get("r_squared", 0)
+                pp = report.get("price_percentile")
+                pp_str = f" 分位={pp:.2f}" if pp is not None else ""
+                smart_str = f" 智能选价={smart_price:.2f}" if smart_price is not None else ""
+                ma_str = f" EMA7={report.get('ma7',0):.2f} EMA30={report.get('ma30',0):.2f}"
+                bb_upper = report.get("bb_upper")
+                bb_str = f" BB+={bb_upper:.2f}" if bb_upper is not None else ""
+                item_log(f"[稳定性] ✓ 通过 status={st} cv={report.get('cv',0):.3f} R2={r2:.3f} 均价={report.get('avg',0):.2f} slope={sl:.4f}{ma_str}{bb_str}{smart_str}{pp_str}，选定本件", "info")
         return item, stability_failed
     return None, stability_failed
 def _do_payment_notify_and_wait(
@@ -1901,6 +1956,7 @@ def lock_and_confirm_payment(
         steam_sell_data = None
     ref_price = steam_sell_data.get("smart_price") if steam_sell_data else None
     sell_orders = steam_sell_data.get("sell_orders") if steam_sell_data else None
+    buy_engine_mode = str(scfg.get("strategy_engine_mode") or "smart_risk").strip().lower()
     if max_discount is not None:
         max_discount = float(max_discount)
         if ref_price is None or ref_price <= 0:
@@ -1908,21 +1964,26 @@ def lock_and_confirm_payment(
                 reason = steam_sell_error or "Steam 卖单为空或智能参考价无效"
                 log_fn(f"[Buff]   → 二次验证: 无法获取 Steam 参考价：{reason}，跳过本件", "warn")
             return SKIP_VERIFICATION_FAILED
-        ref_price = _adjust_ref_price_for_daily_high(
-            market_hash_name, ref_price, config, log_fn, app_id=730
-        )
+        if not (buy_engine_mode == "smart_risk" and steam_sell_data and steam_sell_data.get("is_synthetic_depth")):
+            ref_price = _adjust_ref_price_for_daily_high(
+                market_hash_name, ref_price, config, log_fn, app_id=730
+            )
         if lowest_price > 0:
-            value_ratio = (lowest_price / ref_price) * 1.15
-            if value_ratio >= max_discount:
+            arb2 = _compute_exact_arbitrage(lowest_price, ref_price, config, max_discount=max_discount)
+            value_ratio = (arb2 or {}).get("effective_discount") or ((lowest_price / ref_price) * 1.15)
+            if value_ratio >= max_discount or (arb2 is not None and not arb2.get("suitable", True)):
                 if log_fn:
-                    log_fn(f"[Buff]   → 二次验证未通过 (Buff最低价/参考价)×1.15={value_ratio:.4f} 需<{max_discount} (参考价={ref_price:.2f})", "warn")
+                    log_fn(f"[Buff]   → 二次验证未通过 税后有效折扣={value_ratio:.4f} 需<{max_discount} (参考价={ref_price:.2f})", "warn")
                 return SKIP_VERIFICATION_FAILED
             if log_fn:
-                log_fn(f"[Buff]   → 二次验证通过 (Buff最低价/参考价)×1.15={value_ratio:.4f} 参考价={ref_price:.2f}", "info")
+                log_fn(f"[Buff]   → 二次验证通过 税后有效折扣={value_ratio:.4f} 参考价={ref_price:.2f}", "info")
     if ref_price and lowest_price > 0:
-        item["value_ratio"] = (lowest_price / ref_price) * 1.15
+        item["value_ratio"] = item.get("value_ratio") or ((lowest_price / ref_price) * 1.15)
     n_sell_orders = int(scfg.get("sell_pressure_orders_n", 5) or 5)
-    if sell_pressure_threshold is not None and sell_pressure_threshold > 0:
+    if steam_sell_data and steam_sell_data.get("is_synthetic_depth"):
+        if log_fn and bool(scfg.get("verbose_debug", False)):
+            log_fn("[Buff]   → 卖压检查: 官方API合成参考价（全网总在售，非前5档墙体），跳过盘口卖压拦截", "debug")
+    elif sell_pressure_threshold is not None and sell_pressure_threshold > 0:
         daily_vol = int(item.get("daily_volume", 0) or 0)
         if daily_vol > 0 and sell_orders:
             pressure = _compute_sell_pressure_from_orders(sell_orders, daily_vol, n_sell_orders)

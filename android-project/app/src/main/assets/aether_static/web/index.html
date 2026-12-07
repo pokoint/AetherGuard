@@ -759,17 +759,24 @@
             </div>
           </div>
 
-          <div id="simple-strategy-card" style="margin-bottom:16px;padding:16px;border:1px solid var(--border);border-radius:14px;background:var(--card-bg,rgba(255,255,255,0.03))">
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+          <div id="simple-strategy-card" style="margin-bottom:16px;padding:18px;border:1px solid var(--border);border-radius:14px;background:var(--card-bg,rgba(255,255,255,0.03))">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:14px">
               <div>
-                <div style="font-size:15px;font-weight:700">简易选品配置（一键模式）</div>
-                <div style="font-size:12px;color:var(--text-muted,#9aa6b8)">直接选择目标折扣、Steam 日销量、单件金额上限与本轮投入预算，自动按当前账户币种汇率换算。</div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <span style="font-size:15px;font-weight:700">智能概率风控选品（推荐默认）</span>
+                  <span style="font-size:11px;padding:2px 8px;border-radius:999px;background:rgba(16,185,129,0.14);color:#10b981;font-weight:600">全自动走势 · 成交 · 均线风控</span>
+                </div>
+                <div style="font-size:12px;color:var(--text-muted,#9aa6b8);margin-top:4px">只需选择目标税后折扣、愿意承担的波动风险系数与保本/亏损概率门槛，其余走势回归、日销量与手续费折算由引擎自动判断处理。</div>
               </div>
-              <button type="button" class="btn btn-primary btn-sm" id="btn-apply-simple-strategy">一键应用并生效</button>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-preview-risk-candidates">试算当前候选保本率</button>
+                <button type="button" class="btn btn-primary btn-sm" id="btn-apply-simple-strategy">一键应用并生效</button>
+              </div>
             </div>
-            <div class="form-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px">
+
+            <div class="form-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px">
               <div class="field">
-                <label for="simple-max-discount">目标税后折扣比例（越小越便宜）</label>
+                <label for="simple-max-discount">目标税后折扣率（越小越便宜）</label>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">
                   <button type="button" class="btn btn-sm btn-secondary simple-chip" data-target="simple-max-discount" data-val="0.75">0.75 极优</button>
                   <button type="button" class="btn btn-sm btn-secondary simple-chip" data-target="simple-max-discount" data-val="0.80">0.80 稳健</button>
@@ -778,6 +785,35 @@
                 </div>
                 <input type="number" id="simple-max-discount" min="0.1" max="1" step="0.01" placeholder="0.85" />
               </div>
+
+              <div class="field">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+                  <label for="simple-risk-tolerance" style="margin:0">波动风险承受系数</label>
+                  <strong id="simple-risk-tolerance-val" style="font-size:12px;color:#22b8cf">0.50（均衡）</strong>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+                  <button type="button" class="btn btn-sm btn-secondary risk-chip" data-risk="0.20" data-be="92">0.20 保守</button>
+                  <button type="button" class="btn btn-sm btn-secondary risk-chip" data-risk="0.50" data-be="85">0.50 均衡</button>
+                  <button type="button" class="btn btn-sm btn-secondary risk-chip" data-risk="0.75" data-be="75">0.75 进取</button>
+                  <button type="button" class="btn btn-sm btn-secondary risk-chip" data-risk="0.95" data-be="62">0.95 激进</button>
+                </div>
+                <input type="range" id="simple-risk-tolerance" min="0" max="1" step="0.05" value="0.50" style="width:100%" />
+              </div>
+
+              <div class="field">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+                  <label for="simple-min-breakeven" style="margin:0">最低保本几率 / 允许亏损概率</label>
+                  <strong id="simple-prob-readout" style="font-size:12px;color:#10b981">保本 ≥ 85% · 亏损 ≤ 15%</strong>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+                  <button type="button" class="btn btn-sm btn-secondary prob-chip" data-be="92">92% / 8%</button>
+                  <button type="button" class="btn btn-sm btn-secondary prob-chip" data-be="85">85% / 15%</button>
+                  <button type="button" class="btn btn-sm btn-secondary prob-chip" data-be="75">75% / 25%</button>
+                  <button type="button" class="btn btn-sm btn-secondary prob-chip" data-be="65">65% / 35%</button>
+                </div>
+                <input type="range" id="simple-min-breakeven" min="55" max="98" step="1" value="85" style="width:100%" />
+              </div>
+
               <div class="field">
                 <label for="simple-min-volume">Steam 最低日销量</label>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">
@@ -788,6 +824,7 @@
                 </div>
                 <input type="number" id="simple-min-volume" min="1" step="10" placeholder="200" />
               </div>
+
               <div class="field">
                 <label for="simple-max-price">单件最高金额（CNY / 等值外币）</label>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">
@@ -798,6 +835,7 @@
                 </div>
                 <input type="number" id="simple-max-price" min="1" step="10" placeholder="500" />
               </div>
+
               <div class="field">
                 <label for="simple-target-balance">本轮总采购预算（CNY / BUFF投入）</label>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">
@@ -809,19 +847,45 @@
                 <input type="number" id="simple-target-balance" min="1" step="10" placeholder="100" />
               </div>
             </div>
-            <div style="margin-top:10px;display:flex;align-items:center;gap:8px;font-size:12px">
+
+            <div style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:12px">
               <label style="display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none">
                 <input type="checkbox" id="simple-allow-trade-protected" />
-                <span>允许购买受 Steam 7天交易保护限制的商品（取消勾选则仅优先未受保护/无冷却卖单）</span>
+                <span>允许购买受 Steam 7天交易保护限制的商品（若开启，系统会自动把 7 天锁定周期计入波动风险模型）</span>
               </label>
             </div>
-            <div id="simple-fx-preview" style="margin-top:10px;padding:8px 10px;border-radius:8px;background:rgba(76,178,255,0.08);font-size:12px;color:var(--text,#e8ecf3)">正在读取当前账户币种与汇率折算参考…</div>
+            <div id="simple-fx-preview" style="margin-top:10px;padding:9px 12px;border-radius:8px;background:rgba(34,184,207,0.08);border:1px solid rgba(34,184,207,0.18);font-size:12px;color:var(--text,#e8ecf3)">正在读取当前账户币种、汇率折算与风控参数…</div>
             <div id="simple-strategy-status" style="margin-top:6px;font-size:12px;color:var(--text-muted,#9aa6b8)"></div>
+            <div id="simple-risk-preview-box" class="hidden" style="margin-top:12px;padding:12px;border-radius:10px;border:1px solid var(--border);background:rgba(0,0,0,0.16);overflow-x:auto">
+              <div id="simple-risk-preview-summary" style="font-size:12px;margin-bottom:8px;font-weight:600"></div>
+              <table style="width:100%;border-collapse:collapse;font-size:12px">
+                <thead>
+                  <tr style="text-align:left;color:var(--text-muted,#9aa6b8);border-bottom:1px solid var(--border)">
+                    <th style="padding:6px 4px">饰品 / 价格</th>
+                    <th style="padding:6px 4px">税后折 / 期望</th>
+                    <th style="padding:6px 4px">保本 / 亏损概率</th>
+                    <th style="padding:6px 4px">日波动 / 走势</th>
+                    <th style="padding:6px 4px">结论</th>
+                  </tr>
+                </thead>
+                <tbody id="simple-risk-preview-tbody"></tbody>
+              </table>
+            </div>
           </div>
 
           <details id="strategy-advanced-details" style="border:1px solid var(--border);border-radius:12px;padding:12px">
-            <summary style="cursor:pointer;font-weight:600;font-size:14px;user-select:none">高级策略编排与技术指标（CV / R² / 趋势 / 卖压 / 自定义模块）</summary>
+            <summary style="cursor:pointer;font-weight:600;font-size:14px;user-select:none">高级模式切换与技术指标编排（传统 CV / R² / 趋势 / 卖压模块）</summary>
             <div style="margin-top:12px">
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:10px 12px;margin-bottom:12px;border-radius:10px;border:1px solid var(--border);background:rgba(255,255,255,0.02)">
+                <div>
+                  <div style="font-size:13px;font-weight:600">底层选品决策引擎</div>
+                  <div style="font-size:11px;color:var(--text-muted,#9aa6b8)">默认使用智能概率风控（推荐）；若需精确使用传统 CV / R² / BB+ 硬阈值链条可在此切换。</div>
+                </div>
+                <select id="strategy-engine-mode" style="min-width:210px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--card-bg,#121822);color:var(--text,#e8ecf3)">
+                  <option value="smart_risk">智能概率风控（保本率/波动率）</option>
+                  <option value="legacy_rules">传统多指标硬规则（CV/R²/BB+）</option>
+                </select>
+              </div>
               <div class="strategy-tabs" role="tablist">
                 <button type="button" class="strategy-tab active" data-strategy-view="buy">购入策略</button>
                 <button type="button" class="strategy-tab" data-strategy-view="sell">出售策略</button>
