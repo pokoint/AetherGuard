@@ -150,26 +150,189 @@ def _extract_js_json_object(html_text: str, marker: str) -> Optional[dict]:
     return None
 
 
+def _extract_jwt_access_token(steam_cookies: Dict[str, str]) -> str:
+    """Extract JWT access_token from Steam's steamLoginSecure cookie (`steamid||jwt`)."""
+    from urllib.parse import unquote
+    sls = str((steam_cookies or {}).get("steamLoginSecure") or "").strip()
+    if not sls:
+        return ""
+    raw = unquote(sls)
+    if "||" not in raw:
+        return ""
+    tok = raw.partition("||")[2].strip()
+    if tok and tok.count(".") == 2 and len(tok) > 20:
+        return tok
+    return ""
+
+
+def _notify_steam_auth_expired(msg: str) -> None:
+    try:
+        from app.state import set_steam_auth_expired
+        from app.desktop_notify import notify_auth_expired
+        set_steam_auth_expired(True, msg)
+        notify_auth_expired("steam", msg)
+    except Exception:
+        pass
+
+
+def _verify_offer_items_match(
+    expected_items: List[dict],
+    me_assets: list,
+    them_assets: list,
+    desc_lookup: Dict[str, dict],
+    *,
+    via_label: str = "",
+) -> Tuple[bool, str]:
+    """Enforce fail-closed 0-give + count + assetid + market_hash_name checks."""
+    if len(me_assets) > 0:
+        return False, f"安全拦截：报价要求我方给出 {len(me_assets)} 件物品，已拒绝接受"
+    if len(them_assets) != len(expected_items):
+        return False, f"数量不一致：Steam报价={len(them_assets)} 件，BUFF订单={len(expected_items)} 件"
+
+    expected_aids = [str(it.get("assetid") or "").strip() for it in expected_items if str(it.get("assetid") or "").strip()]
+    actual_aids = [str(a.get("assetid") or "").strip() for a in them_assets if isinstance(a, dict)]
+    if len(expected_aids) == len(expected_items):
+        if Counter(expected_aids) != Counter(actual_aids):
+            return False, "资产 ID (assetid) 与 BUFF 卖家发货资产不一致"
+
+    if desc_lookup:
+        actual_mhns = []
+        for a in them_assets:
+            if not isinstance(a, dict):
+                continue
+            key_cands = [
+                f"{a.get('appid')}_{a.get('classid')}_{a.get('instanceid')}",
+                f"{a.get('classid')}_{a.get('instanceid')}",
+            ]
+            desc = next((desc_lookup.get(k) for k in key_cands if isinstance(desc_lookup.get(k), dict)), None)
+            if desc and desc.get("market_hash_name"):
+                actual_mhns.append(str(desc["market_hash_name"]).strip())
+        expected_mhns = [
+            str(it.get("market_hash_name") or "").strip()
+            for it in expected_items
+            if str(it.get("market_hash_name") or "").strip()
+        ]
+        if len(actual_mhns) == len(expected_items) and len(expected_mhns) == len(expected_items):
+            if Counter(actual_mhns) != Counter(expected_mhns):
+                return False, "Steam 报价物品名称与 BUFF 订单不匹配"
+
+    prefix = f"{via_label} " if via_label else ""
+    return True, f"{prefix}核对通过（我方给出0件，对方发来{len(them_assets)}件且与BUFF订单完全一致）"
+
+
+def _verify_offer_via_webapi(
+    trade_offer_id: str,
+    expected_items: List[dict],
+    access_token: str,
+    proxies: Any,
+    out_meta: Optional[dict] = None,
+) -> Tuple[Optional[bool], str]:
+    """Verify trade offer via Steam IEconService/GetTradeOffer/v1 WebAPI."""
+    url = "https://api.steampowered.com/IEconService/GetTradeOffer/v1/"
+    params = {
+        "access_token": access_token,
+        "tradeofferid": str(trade_offer_id),
+        "get_descriptions": "1",
+        "language": "english",
+    }
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        ),
+        "Accept": "application/json",
+    }
+    try:
+        resp = requests.get(
+            url,
+            params=params,
+            headers=headers,
+            proxies=proxies,
+            verify=False,
+            timeout=15,
+        )
+    except Exception as exc:
+        return None, f"WebAPI 请求失败 ({type(exc).__name__})"
+
+    if resp.status_code in (401, 403):
+        _notify_steam_auth_expired("核对 Steam 交易报价时检测到登录已过期，请点击「Steam登录」重新授权")
+        return False, "Steam 登录已失效，无法核对报价（WebAPI 鉴权失败）"
+    if resp.status_code != 200:
+        return None, f"WebAPI HTTP {resp.status_code}"
+
+    try:
+        body = resp.json()
+    except Exception:
+        return None, "WebAPI 返回非 JSON"
+    response_obj = body.get("response") if isinstance(body, dict) else None
+    offer = response_obj.get("offer") if isinstance(response_obj, dict) else None
+    if not isinstance(offer, dict):
+        return None, "WebAPI 未返回报价详情"
+
+    if out_meta is not None:
+        out_meta["via"] = "webapi"
+        acct_other = offer.get("accountid_other")
+        if acct_other is not None:
+            try:
+                out_meta["partner"] = str(76561197960265728 + int(acct_other))
+            except (TypeError, ValueError):
+                pass
+
+    state_val = offer.get("trade_offer_state")
+    if state_val is not None:
+        try:
+            st_int = int(state_val)
+            if st_int != 2:
+                return False, f"报价当前非待处理状态(state={st_int})，无需接受"
+        except (TypeError, ValueError):
+            pass
+
+    me_assets = offer.get("items_to_give") if isinstance(offer.get("items_to_give"), list) else []
+    them_assets = offer.get("items_to_receive") if isinstance(offer.get("items_to_receive"), list) else []
+
+    desc_lookup: Dict[str, dict] = {}
+    descriptions = response_obj.get("descriptions") if isinstance(response_obj, dict) else None
+    if isinstance(descriptions, list):
+        for d in descriptions:
+            if not isinstance(d, dict):
+                continue
+            cid = str(d.get("classid") or "")
+            iid = str(d.get("instanceid") or "0")
+            aid = str(d.get("appid") or "")
+            if aid and cid:
+                desc_lookup[f"{aid}_{cid}_{iid}"] = d
+            if cid:
+                desc_lookup[f"{cid}_{iid}"] = d
+
+    ok, reason = _verify_offer_items_match(
+        expected_items, me_assets, them_assets, desc_lookup, via_label="WebAPI"
+    )
+    return ok, reason
+
+
 def verify_steam_trade_offer_matches_buff(
     trade_offer_id: str,
     expected_items: List[dict],
     steam_cookies: Dict[str, str],
+    *,
+    out_meta: Optional[dict] = None,
 ) -> Tuple[bool, str]:
-    """Fetch the Steam trade offer page and strictly verify 0-give + item match.
-
-    Safety checks (fail-closed):
-    1. Must not redirect to Steam login (triggers steam_auth_expired if expired).
-    2. ``me.assets`` (items we give away) must be EMPTY (`0` items).
-    3. ``them.assets`` count must equal ``len(expected_items)``.
-    4. Every seller ``assetid`` present in BUFF's trade metadata must match
-       ``them.assets`` ``assetid``s; if page descriptions include
-       ``market_hash_name``, cross-check item names as well.
-    """
-    import re as _re
+    """Verify 0-give + item match via Steam WebAPI first, falling back to HTML page."""
     from utils.proxy_manager import get_proxy_manager
 
     if not expected_items:
         return False, "待核对的 BUFF 物品清单为空"
+
+    pm = get_proxy_manager()
+    proxies = pm.get_proxies_for_request(failed=False)
+    access_token = _extract_jwt_access_token(steam_cookies)
+    if access_token:
+        api_ok, api_reason = _verify_offer_via_webapi(
+            str(trade_offer_id), expected_items, access_token, proxies, out_meta=out_meta
+        )
+        if api_ok is not None:
+            return api_ok, api_reason
+
     url = STEAM_ACCEPT_REFERER.format(trade_offer_id=trade_offer_id)
     headers = {
         "User-Agent": (
@@ -178,35 +341,41 @@ def verify_steam_trade_offer_matches_buff(
         ),
         "Accept-Language": "en-US,en;q=0.9",
     }
-    try:
-        pm = get_proxy_manager()
-        proxies = pm.get_proxies_for_request(failed=False)
-        resp = requests.get(
-            url,
-            headers=headers,
-            cookies=steam_cookies,
-            proxies=proxies,
-            verify=False,
-            timeout=15,
-            allow_redirects=True,
-        )
-    except Exception as exc:
-        return False, f"读取 Steam 报价页失败 ({type(exc).__name__})"
+    resp = None
+    for attempt in range(2):
+        try:
+            req_proxies = proxies if attempt == 0 else pm.get_proxies_for_request(failed=True)
+            resp = requests.get(
+                url,
+                headers=headers,
+                cookies=steam_cookies,
+                proxies=req_proxies,
+                verify=False,
+                timeout=15,
+                allow_redirects=True,
+            )
+            if resp.status_code == 429 and attempt == 0:
+                jittered_sleep(1.5)
+                continue
+            break
+        except Exception as exc:
+            if attempt == 0:
+                continue
+            return False, f"读取 Steam 报价页失败 ({type(exc).__name__})"
+
+    if resp is None:
+        return False, "读取 Steam 报价页失败"
 
     final_url = str(getattr(resp, "url", "") or "").lower()
     html_text = resp.text or ""
     if resp.status_code in (401, 403) or "/login" in final_url or (
         "g_steamID = false" in html_text and "login_btn_signin" in html_text
     ):
-        try:
-            from app.state import set_steam_auth_expired
-            from app.desktop_notify import notify_auth_expired
-            msg = "核对 Steam 交易报价时检测到登录已过期，请点击「Steam登录」重新授权"
-            set_steam_auth_expired(True, msg)
-            notify_auth_expired("steam", msg)
-        except Exception:
-            pass
+        _notify_steam_auth_expired("核对 Steam 交易报价时检测到登录已过期，请点击「Steam登录」重新授权")
         return False, "Steam 登录已失效，无法核对报价"
+
+    if resp.status_code == 429:
+        return False, "Steam 报价页返回 HTTP 429（社区限流），请等待冷却或重新获取 Steam 会话刷新 WebAPI 令牌"
 
     if resp.status_code != 200:
         return False, f"Steam 报价页返回 HTTP {resp.status_code}"
@@ -220,18 +389,6 @@ def verify_steam_trade_offer_matches_buff(
     me_assets = me_side.get("assets") if isinstance(me_side.get("assets"), list) else []
     them_assets = them_side.get("assets") if isinstance(them_side.get("assets"), list) else []
 
-    if len(me_assets) > 0:
-        return False, f"安全拦截：报价要求我方给出 {len(me_assets)} 件物品，已拒绝接受"
-    if len(them_assets) != len(expected_items):
-        return False, f"数量不一致：Steam报价={len(them_assets)} 件，BUFF订单={len(expected_items)} 件"
-
-    expected_aids = [str(it.get("assetid") or "").strip() for it in expected_items if str(it.get("assetid") or "").strip()]
-    actual_aids = [str(a.get("assetid") or "").strip() for a in them_assets if isinstance(a, dict)]
-    if len(expected_aids) == len(expected_items):
-        if Counter(expected_aids) != Counter(actual_aids):
-            return False, "资产 ID (assetid) 与 BUFF 卖家发货资产不一致"
-
-    # Cross-check appid/contextid for CS2 and optional descriptions if rendered in page JS
     rg_desc = _extract_js_json_object(html_text, "g_rgDescriptions") or {}
     if not rg_desc:
         app_ctx = _extract_js_json_object(html_text, "g_rgAppContextData") or {}
@@ -239,33 +396,19 @@ def verify_steam_trade_offer_matches_buff(
             for _appid_v in app_ctx.values():
                 if isinstance(_appid_v, dict) and isinstance(_appid_v.get("rgDescriptions"), dict):
                     rg_desc.update(_appid_v["rgDescriptions"])
-    if isinstance(rg_desc, dict) and rg_desc:
-        actual_mhns = []
-        for a in them_assets:
-            if not isinstance(a, dict):
-                continue
-            key_cands = [
-                f"{a.get('appid')}_{a.get('classid')}_{a.get('instanceid')}",
-                f"{a.get('classid')}_{a.get('instanceid')}",
-            ]
-            desc = next((rg_desc.get(k) for k in key_cands if isinstance(rg_desc.get(k), dict)), None)
-            if desc and desc.get("market_hash_name"):
-                actual_mhns.append(str(desc["market_hash_name"]).strip())
-        expected_mhns = [
-            str(it.get("market_hash_name") or "").strip()
-            for it in expected_items
-            if str(it.get("market_hash_name") or "").strip()
-        ]
-        if len(actual_mhns) == len(expected_items) and len(expected_mhns) == len(expected_items):
-            if Counter(actual_mhns) != Counter(expected_mhns):
-                return False, "Steam 报价物品名称与 BUFF 订单不匹配"
 
-    return True, f"核对通过（我方给出0件，对方发来{len(them_assets)}件且与BUFF订单完全一致）"
+    if out_meta is not None:
+        out_meta["via"] = "html"
+
+    return _verify_offer_items_match(
+        expected_items, me_assets, them_assets, rg_desc if isinstance(rg_desc, dict) else {}
+    )
 
 
 def accept_steam_trade_offer(
     trade_offer_id: str,
     steam_cookies: Dict[str, str],
+    partner: str = "",
 ) -> Optional[bool]:
     """Accept one Steam offer.
 
@@ -289,19 +432,27 @@ def accept_steam_trade_offer(
             "sessionid": session_id,
             "serverid": "1",
             "tradeofferid": str(trade_offer_id),
-            "partner": "",
+            "partner": str(partner or ""),
             "captcha": "",
         }
-        proxies = pm.get_proxies_for_request(failed=False)
-        r = requests.post(
-            url,
-            headers=headers,
-            cookies=steam_cookies,
-            proxies=proxies,
-            data=data,
-            verify=False,
-            timeout=15,
-        )
+        r = None
+        for attempt in range(2):
+            proxies = pm.get_proxies_for_request(failed=(attempt > 0))
+            r = requests.post(
+                url,
+                headers=headers,
+                cookies=steam_cookies,
+                proxies=proxies,
+                data=data,
+                verify=False,
+                timeout=15,
+            )
+            if r.status_code == 429 and attempt == 0:
+                jittered_sleep(2.0)
+                continue
+            break
+        if r is None:
+            return None
         if r.status_code in (401, 403) or "/login" in str(getattr(r, "url", "") or "").lower():
             try:
                 from app.state import set_steam_auth_expired
@@ -310,6 +461,11 @@ def accept_steam_trade_offer(
                 pass
             return None
         if r.status_code != 200:
+            try:
+                from app.state import log as _state_log
+                _state_log(f"[收货] 接受报价 {trade_offer_id} 返回 HTTP {r.status_code}", "warn", category="receive")
+            except Exception:
+                pass
             return None
         raw_text = (r.text or "").strip()
         if not raw_text:
@@ -559,8 +715,9 @@ def try_receive_once(
             from app.state import log as _state_log
         except Exception:
             _state_log = None
+        offer_meta: Dict[str, Any] = {}
         verified, verify_reason = verify_steam_trade_offer_matches_buff(
-            str(offer_id), [it for _, it in pairs], steam_cookies
+            str(offer_id), [it for _, it in pairs], steam_cookies, out_meta=offer_meta
         )
         if not verified:
             if _state_log:
@@ -568,9 +725,15 @@ def try_receive_once(
             continue
         if _state_log:
             _state_log(f"[收货] 报价 {offer_id} {verify_reason}，正在自动接受…", "info", category="receive")
-        accept_result = accept_steam_trade_offer(str(offer_id), steam_cookies)
+        accept_result = accept_steam_trade_offer(
+            str(offer_id), steam_cookies, partner=str(offer_meta.get("partner") or "")
+        )
         if accept_result is False:
+            if _state_log:
+                _state_log(f"[收货] 报价 {offer_id} 接受失败（Steam 拒绝或报价已失效）", "warn", category="receive")
             continue
+        if accept_result is None and _state_log:
+            _state_log(f"[收货] 报价 {offer_id} 接受响应不明确，将核对库存确认是否已入库", "warn", category="receive")
         already_used = {str(p.get("assetid")) for p in get_purchases() if p.get("assetid")}
         inv_by_name: Dict[str, List[dict]] = {}
         required_by_name = Counter(

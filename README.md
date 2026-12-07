@@ -1,6 +1,6 @@
 # AetherGuard — Steam 手机令牌 × AetherSwap 一体化安卓客户端
 
-[![Version](https://img.shields.io/badge/release-v1.0.0--beta.3-22B8CF)](#版本与下载)
+[![Version](https://img.shields.io/badge/release-v1.0.0--beta.4-22B8CF)](#版本与下载)
 [![Platform](https://img.shields.io/badge/Android-7.0--14%20(arm64--v8a)-10B981)](#源码构建指南)
 [![License](https://img.shields.io/badge/License-MIT-94A3B8)](LICENSE)
 
