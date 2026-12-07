@@ -1,7 +1,7 @@
 # AetherGuard — Steam 手机令牌 × AetherSwap 一体化安卓客户端
 
 [![Release](https://img.shields.io/badge/release-v1.0.0-22B8CF)](https://github.com/pokoint/AetherGuard/releases/latest)
-[![Docs](https://img.shields.io/badge/Docs%20%2F%20Wiki-使用文档与教程-0EA5E9)](docs/wiki/Home.md)
+[![Wiki](https://img.shields.io/badge/Wiki-使用文档与教程-0EA5E9)](https://github.com/pokoint/AetherGuard/wiki)
 [![Platform](https://img.shields.io/badge/Android-7.0--14%20(arm64--v8a)-10B981)](#源码构建指南)
 [![License](https://img.shields.io/badge/License-MIT-94A3B8)](LICENSE)
 
@@ -9,21 +9,21 @@
 
 ---
 
-## 完整使用文档（Wiki）
+## 完整使用文档（GitHub Wiki）
 
-详细图文参数说明、风控模型解析与进阶排查请查阅 **[AetherGuard 文档中心（Wiki）](docs/wiki/Home.md)**（同时仓库 Wiki 开关已开启，`docs/wiki/` 可直接同步至 GitHub Wiki）：
+详细图文参数说明、风控模型解析与进阶排查请查阅 **[AetherGuard Wiki](https://github.com/pokoint/AetherGuard/wiki)**（仓库内 [docs/wiki/](docs/wiki/Home.md) 同步保存完整镜像）：
 
 | 文档页面 | 内容简介 |
 | --- | --- |
-| [首页与功能总览](docs/wiki/Home.md) | 项目架构、核心模块导航与 `v1.0.0` 正式版特性一览 |
-| [安装与新手入门](docs/wiki/Getting-Started.md) | 安装升级说明、通知权限授予、5 步新手引导全流程 |
-| [Steam 令牌与安全指南](docs/wiki/Steam-Guard-Guide.md) | 导入 `.maFile` / WinAuth、绑定新验证器、`eresult=29` 迁移与 PIN/防截屏锁 |
-| [智能概率风控引擎](docs/wiki/Risk-Engine-Guide.md) | 目标税后折扣率、波动风险系数、保本几率与亏损概率模型及参数建议 |
-| [官方免费数据源配置](docs/wiki/Data-Sources-Setup.md) | SteamDT & CSQAQ Key 申请、本机 IP 绑定、三端负载均衡与 429 自动容灾 |
-| [7 天交易保护与系统通知](docs/wiki/Trade-Protection-And-Notifications.md) | WebAPI 收货核对、`contextid=16` 防误卖、交易撤回监测与全场景顶部弹窗提醒 |
-| [Clash / FlClash 代理池](docs/wiki/Proxy-And-FlClash.md) | 混合端口探测、External Controller 节点切换与加密订阅解析 |
-| [坚果云加密备份与排障](docs/wiki/WebDAV-Backup-And-Diagnostics.md) | 坚果云 WebDAV 应用密码、AES-256-GCM 跨机恢复与脱敏诊断日志导出 |
-| [常见问题汇总（Q&A）](docs/wiki/FAQ.md) | Steam 429、BUFF 频率限制、免密支付、通知权限及备份连接疑难解答 |
+| [首页与功能总览](https://github.com/pokoint/AetherGuard/wiki) | 项目架构、核心模块导航与 `v1.0.0` 正式版特性一览 |
+| [安装与新手入门](https://github.com/pokoint/AetherGuard/wiki/Getting-Started) | 安装升级说明、通知权限授予、5 步新手引导全流程 |
+| [Steam 令牌与安全指南](https://github.com/pokoint/AetherGuard/wiki/Steam-Guard-Guide) | 导入 `.maFile` / WinAuth、绑定新验证器、`eresult=29` 迁移与 PIN/防截屏锁 |
+| [智能概率风控引擎](https://github.com/pokoint/AetherGuard/wiki/Risk-Engine-Guide) | 目标税后折扣率、波动风险系数、保本几率与亏损概率模型及参数建议 |
+| [官方免费数据源配置](https://github.com/pokoint/AetherGuard/wiki/Data-Sources-Setup) | SteamDT & CSQAQ Key 申请、本机 IP 绑定、三端负载均衡与 429 自动容灾 |
+| [7 天交易保护与系统通知](https://github.com/pokoint/AetherGuard/wiki/Trade-Protection-And-Notifications) | WebAPI 收货核对、`contextid=16` 防误卖、交易撤回监测与全场景顶部弹窗提醒 |
+| [Clash / FlClash 代理池](https://github.com/pokoint/AetherGuard/wiki/Proxy-And-FlClash) | 混合端口探测、External Controller 节点切换与加密订阅解析 |
+| [坚果云加密备份与排障](https://github.com/pokoint/AetherGuard/wiki/WebDAV-Backup-And-Diagnostics) | 坚果云 WebDAV 应用密码、AES-256-GCM 跨机恢复与脱敏诊断日志导出 |
+| [常见问题汇总（Q&A）](https://github.com/pokoint/AetherGuard/wiki/FAQ) | Steam 429、BUFF 频率限制、免密支付、通知权限及备份连接疑难解答 |
 
 ---
 
