@@ -600,18 +600,30 @@ class BuffBuyer:
     def verify_session(
         self, game: str = "csgo", *, revalidate_legacy_verification: bool = False,
     ) -> bool:
-        """Verify credentials through BUFF's current user-info endpoint."""
+        """Verify credentials through BUFF's current user-info endpoint (cached 60s)."""
+
+        if (
+            not revalidate_legacy_verification
+            and getattr(self, "steam_id", "")
+            and (time.monotonic() - float(getattr(self, "_session_verified_at", 0.0))) < 60.0
+        ):
+            self.request_policy.raise_if_blocked(self.account_key)
+            return True
 
         # BUFF's own web client uses this read-only endpoint to load the signed-
         # in user and buy-order metadata.  The history endpoint is unsuitable as
         # a login probe because its state choices change independently of auth.
-        response = self._make_request(
-            "GET",
-            API_USER_INFO,
-            params={"meta_list": "buy_order_state"},
-            headers={"Referer": "https://buff.163.com/"},
-            legacy_verification_probe=revalidate_legacy_verification,
-        )
+        try:
+            response = self._make_request(
+                "GET",
+                API_USER_INFO,
+                params={"meta_list": "buy_order_state"},
+                headers={"Referer": "https://buff.163.com/"},
+                legacy_verification_probe=revalidate_legacy_verification,
+            )
+        except Exception:
+            self._session_verified_at = 0.0
+            raise
         data = response.get("data")
         user_info = data.get("user_info") if isinstance(data, dict) else None
         verified = (
@@ -620,12 +632,15 @@ class BuffBuyer:
             and bool(user_info)
         )
         if verified:
+            self._session_verified_at = time.monotonic()
             steam_id = _normalize_server_identifier(user_info.get("steamid"))
             if steam_id:
                 # BUFF's own selected/bound Steam account is authoritative for
                 # purchase preview and checkout.  Do not substitute an ID from
                 # an unrelated local Steam session.
                 self.steam_id = steam_id
+        else:
+            self._session_verified_at = 0.0
         return verified
 
     def get_steam_trades(self) -> Optional[list]:
@@ -1416,6 +1431,9 @@ class BuffBuyer:
             return {"success": False, "created": False, "code": code,
                     "safe_to_fallback": code == "NOT_SUPPORTED", "msg": message}
 
+        if time.monotonic() < float(getattr(self, "_batch_unsupported_until", 0.0)):
+            return rejected("当前支付方式近期不支持批量付款，直接走单件购买")
+
         if self.pay_method not in (PAY_METHOD_WECHAT, PAY_METHOD_ALIPAY):
             return rejected("当前支付方式尚不支持外部付款批次，不会自动切换余额支付")
         if isinstance(num, bool) or not isinstance(num, int) or num < 2:
@@ -1478,9 +1496,11 @@ class BuffBuyer:
             clickable = next((method for method in candidates
                               if method.get("btn_clickable") is True and not method.get("error")), None)
             if clickable is not None:
+                self._batch_unsupported_until = time.monotonic() + 600.0
                 return rejected(self._batch_payment_error(clickable))
             details = "; ".join(str(method.get("error") or method.get("name")
                                      or method.get("value")) for method in (candidates or methods))
+            self._batch_unsupported_until = time.monotonic() + 600.0
             return rejected(f"BUFF 未提供当前支付方式的批量付款选项: {details}")
         self._batch_quote = {
             "game": game, "goods_id": goods_id, "steamid": self.steam_id,

@@ -35,7 +35,7 @@ from buff import (
 from steam.request_policy import MAX_CONSECUTIVE_MARKET_429, SteamMarketRateLimitExceeded
 
 STEAM_FEE_FACTOR = 1.15  # Steam take rate for calculating net proceeds
-BUFF_ORDERS_CACHE_TTL_SECONDS = 3.0
+BUFF_ORDERS_CACHE_TTL_SECONDS = 12.0
 TIME_WINDOW_CLOSED = object()
 CURRENCY_QUANTUM = Decimal("0.01")
 
@@ -2193,9 +2193,10 @@ def lock_and_confirm_payment(
             return False
 
     def _try_single_buy() -> _PurchaseAttempt:
-        plan_failure = _prepare_purchase_plan()
-        if plan_failure is not None:
-            return plan_failure
+        if not orders or not _buff_orders_cache_is_fresh(item, orders_cache_ttl):
+            plan_failure = _prepare_purchase_plan()
+            if plan_failure is not None:
+                return plan_failure
         o = first_order_at_price(orders, lowest_price)
         if not o:
             return _PurchaseAttempt(
@@ -2505,9 +2506,10 @@ def lock_and_confirm_payment(
                 _PurchaseAttemptStatus.SAFE_TO_FALLBACK,
                 reason="当前支付方式不支持批量购买，且尚未发送写请求",
             )
-        plan_failure = _prepare_purchase_plan()
-        if plan_failure is not None:
-            return plan_failure
+        if not orders or not _buff_orders_cache_is_fresh(item, orders_cache_ttl):
+            plan_failure = _prepare_purchase_plan()
+            if plan_failure is not None:
+                return plan_failure
         if num_to_buy == 1:
             return _PurchaseAttempt(
                 _PurchaseAttemptStatus.SAFE_TO_FALLBACK,

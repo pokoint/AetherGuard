@@ -24,8 +24,8 @@ from typing import Callable, Iterator, Mapping, Optional, Union
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MIN_REQUEST_INTERVAL = 2.0
-DEFAULT_RATE_LIMIT_SECONDS = 300.0
+DEFAULT_MIN_REQUEST_INTERVAL = 3.0
+DEFAULT_RATE_LIMIT_SECONDS = 60.0
 LEGACY_VERIFICATION_MESSAGE = "Buff 需要刷新页面或完成人机验证"
 from app.paths import get_config_dir
 DEFAULT_POLICY_STATE_PATH = get_config_dir() / "buff_request_policy.json"

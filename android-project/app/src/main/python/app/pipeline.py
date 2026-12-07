@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import threading
 import time
 import uuid
@@ -692,13 +693,26 @@ def _run_pipeline(config: dict) -> None:
             ctx.set_status("error", "BUFF_AUTH_EXPIRED")
             return
         except BuffRateLimited as e:
+            wait_sec = max(15, min(300, int(math.ceil(getattr(e, "retry_after", 60) or 60))))
+            resume_at = time.time() + wait_sec
             ctx.log(
-                f"Buff 请求已被限流，账号请求熔断已开启: {e}",
-                "error",
+                f"Buff 请求触发频率限制（{e}），将自动冷却等待 {wait_sec} 秒后继续运行（冷却期间暂停 BUFF 请求）",
+                "warn",
                 category="buff",
             )
-            ctx.set_status("error", "BUFF_RATE_LIMITED")
-            return
+            ctx.set_status(
+                "running",
+                "BUFF_COOLDOWN",
+                next_round_at=resume_at,
+                progress_item=f"BUFF 限流冷却 {wait_sec}s",
+            )
+            for _ in range(wait_sec):
+                if ctx.is_stop_requested():
+                    ctx.log("接收到停止信号，提前退出 BUFF 限流冷却", "warn", category="buff")
+                    return
+                time.sleep(1.0)
+            ctx.log("Buff 限流冷却结束，恢复扫描购买", "info", category="buff")
+            continue
         except BuffVerificationRequired as e:
             reason = str(e) or "Buff 需要刷新页面或完成人机验证"
             ctx.state.set_buff_verification_required(True, reason)
