@@ -1,0 +1,83 @@
+plugins {
+    id 'com.android.application'
+    id 'com.chaquo.python'
+}
+
+android {
+    namespace 'com.laozhu.steamtoken'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.laozhu.steamtoken'
+        minSdk 24
+        targetSdk 34
+        versionCode 20
+        versionName '1.0.0-beta.1'
+
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
+
+    signingConfigs {
+        release {
+            def ksEnv = System.getenv('KEYSTORE_FILE')
+            def localKs = file('../../build-env/debug.keystore')
+            def resolvedKs = ksEnv ? file(ksEnv) : (localKs.exists() ? localKs : file("${System.getProperty('user.home')}/.android/debug.keystore"))
+            storeFile resolvedKs
+            storePassword System.getenv('KEYSTORE_PASSWORD') ?: 'android'
+            keyAlias System.getenv('KEY_ALIAS') ?: 'debug'
+            keyPassword System.getenv('KEY_PASSWORD') ?: 'android'
+            enableV1Signing true
+            enableV2Signing true
+            enableV3Signing true
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+        debug {
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        version = '3.12'
+        def pyBin = System.getenv('CHAQUOPY_BUILD_PYTHON') ?: (project.findProperty('buildPython')?.toString())
+        if (!pyBin) {
+            def homePy = file("${System.getProperty('user.home')}/.local/bin/python3.12")
+            pyBin = homePy.exists() ? homePy.absolutePath : 'python3.12'
+        }
+        buildPython(pyBin)
+        pip {
+            install 'typing_extensions>=4.15.0'
+            install 'pydantic==1.10.21'
+            install 'fastapi==0.109.2'
+            install 'starlette==0.36.3'
+            install 'uvicorn==0.27.1'
+            install 'sqlmodel==0.0.14'
+            install 'sqlalchemy==2.0.29'
+            install 'Pillow'
+            install 'requests'
+            install 'urllib3'
+            install 'beautifulsoup4'
+            install 'qrcode'
+            install 'steampy'
+        }
+    }
+}

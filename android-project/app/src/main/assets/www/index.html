@@ -1,0 +1,2263 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>AetherGuard · Steam令牌</title>
+<style>
+  :root{
+    --bg:#0B0D11; --card:#12151C; --card2:#181C25; --line:rgba(255,255,255,0.08);
+    --line-strong:rgba(255,255,255,0.14);
+    --txt:#F1F5F9; --sub:#94A3B8; --blue:#22B8CF; --blue-dim:rgba(34,184,207,0.12);
+    --green:#10B981; --red:#F43F5E; --amber:#D97706;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  body{
+    background:var(--bg);color:var(--txt);
+    font-family:"SF Pro Display","PingFang SC","Noto Sans SC","HarmonyOS Sans SC",system-ui,-apple-system,sans-serif;
+    font-size:15px;min-height:100dvh;padding-bottom:calc(78px + env(safe-area-inset-bottom));
+    -webkit-font-smoothing:antialiased;
+  }
+  header{
+    position:sticky;top:0;z-index:12;
+    padding:14px 16px 12px;display:flex;align-items:center;gap:10px;
+    background:rgba(11,13,17,0.88);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+    border-bottom:1px solid var(--line);
+  }
+  header h1{font-size:18px;font-weight:700;letter-spacing:-0.02em;color:var(--txt)}
+  header .sub{color:var(--sub);font-size:11px;display:block;margin-top:2px;font-variant-numeric:tabular-nums}
+  .page{display:none;padding:14px 16px}
+  .page.active{display:block;animation:fadeSlide .18s ease-out}
+  @keyframes fadeSlide{from{opacity:.72;transform:translateY(3px)}to{opacity:1;transform:none}}
+  /* 令牌卡片 */
+  .acct{
+    background:var(--card);border:1px solid var(--line);border-radius:14px;
+    padding:16px;margin-bottom:12px;transition:border-color .18s,background .18s;
+  }
+  .acct.cur{
+    border-color:rgba(34,184,207,0.55);
+    background:linear-gradient(180deg,rgba(34,184,207,0.06) 0%,var(--card) 100%);
+    box-shadow:0 0 0 1px rgba(34,184,207,0.16);
+  }
+  .acct .row1{display:flex;justify-content:space-between;align-items:center;gap:8px}
+  .acct .name{font-weight:600;color:var(--txt);font-size:14px;letter-spacing:-0.01em}
+  .acct .gear{color:var(--sub);font-size:17px;padding:4px 8px;background:none;border:none;cursor:pointer;border-radius:8px}
+  .acct .gear:active{background:var(--card2)}
+  .acct .quick{display:flex;gap:8px;margin-top:10px}
+  .acct .qbtn{
+    background:var(--card2);color:var(--sub);border:1px solid var(--line);
+    border-radius:8px;padding:6px 12px;font-size:12px;cursor:pointer;font-weight:500;
+  }
+  .acct .qbtn:active{transform:scale(0.98)}
+  .code{
+    font-size:36px;font-weight:700;letter-spacing:6px;
+    font-family:"JetBrains Mono","SFMono-Regular",ui-monospace,Consolas,monospace;
+    font-variant-numeric:tabular-nums;color:var(--blue);margin:10px 0;cursor:pointer;user-select:all;
+    transition:color .18s;
+  }
+  .code.copied{color:var(--green)}
+  .bar{height:3px;background:rgba(255,255,255,0.08);border-radius:999px;overflow:hidden}
+  .bar>i{display:block;height:100%;background:var(--green);width:100%;transition:width .2s linear}
+  .bar>i.warn{background:var(--red)}
+  .hint{color:var(--sub);font-size:12px;margin-top:8px;display:flex;justify-content:space-between;font-variant-numeric:tabular-nums}
+  .btn{
+    background:var(--card2);color:var(--txt);border:1px solid var(--line);
+    border-radius:10px;padding:10px 13px;font-size:13.5px;font-weight:500;cursor:pointer;
+    transition:transform .12s ease,border-color .16s ease,background .16s ease;
+  }
+  .btn:active:not(:disabled){transform:scale(0.985)}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+  .btn.primary{background:var(--blue);border-color:var(--blue);color:#06161B;font-weight:600}
+  .btn.danger{color:var(--red);border-color:rgba(244,63,94,.38);background:rgba(244,63,94,.06)}
+  .btn.block{display:block;width:100%}
+  .btnrow{display:flex;gap:8px;margin-top:10px}
+  .btnrow .btn{flex:1}
+  .fab{
+    position:fixed;right:18px;bottom:calc(82px + env(safe-area-inset-bottom));
+    width:50px;height:50px;border-radius:16px;background:var(--blue);color:#06161B;
+    font-size:26px;font-weight:600;border:none;box-shadow:0 8px 24px rgba(0,0,0,.55);cursor:pointer;z-index:20;
+    transition:transform .14s ease;
+  }
+  .fab:active{transform:scale(0.95)}
+  /* 引导空态 */
+  .empty{background:var(--card);border:1px dashed var(--line-strong);border-radius:16px;padding:24px 18px;text-align:center;margin-top:8px}
+  .empty h2{font-size:17px;margin-bottom:8px;font-weight:600}
+  .empty p{color:var(--sub);font-size:13px;line-height:1.65;margin-bottom:16px}
+  /* 紧急代码与统计胶囊 */
+  .stats{display:flex;gap:8px;margin:8px 0 12px}
+  .stats .chip{flex:1;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:11px 10px;text-align:center}
+  .chip b{font-size:20px;display:block;font-variant-numeric:tabular-nums;margin-bottom:2px}
+  .chip.ok b{color:var(--green)} .chip.used b{color:var(--sub)}
+  .codes{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .cc{
+    background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 10px;text-align:center;
+    font-family:"JetBrains Mono","SFMono-Regular",ui-monospace,Consolas,monospace;font-size:16px;letter-spacing:2px;
+    font-variant-numeric:tabular-nums;cursor:pointer;position:relative;
+  }
+  .cc.used{color:var(--sub);text-decoration:line-through;background:var(--bg)}
+  .cc .no{position:absolute;left:8px;top:4px;font-size:10px;color:var(--sub)}
+  .revocation{background:var(--card);border:1px solid rgba(217,119,6,0.45);border-radius:12px;padding:12px 14px;margin:10px 0;font-size:13.5px;cursor:pointer}
+  .revocation b{font-family:"JetBrains Mono",Consolas,monospace;letter-spacing:2px;color:var(--amber)}
+  /* 确认项增强卡片 */
+  .conf-card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:10px}
+  .conf-head{display:flex;gap:12px;align-items:flex-start}
+  .conf-icon{width:48px;height:48px;border-radius:10px;background:var(--card2);object-fit:cover;flex-shrink:0}
+  .conf-meta{flex:1;min-width:0}
+  .conf-badge{display:inline-block;font-size:11px;padding:2px 8px;border-radius:6px;background:var(--card2);color:var(--blue);border:1px solid var(--line);margin-bottom:5px;font-weight:500}
+  .conf-badge.market{color:var(--green);border-color:rgba(16,185,129,.35)}
+  .conf-badge.trade{color:var(--amber);border-color:rgba(217,119,6,.35)}
+  .conf-badge.login{color:var(--red);border-color:rgba(244,63,94,.35)}
+  .conf-title{font-size:15px;font-weight:600;word-break:break-word}
+  .conf-sum{font-size:12px;color:var(--sub);margin-top:4px;line-height:1.45;word-break:break-word}
+  .conf-ids{font-size:11px;color:#64748B;margin-top:6px;word-break:break-all;font-variant-numeric:tabular-nums}
+  /* 表单与容器 */
+  select,input,textarea{
+    background:var(--card2);border:1px solid var(--line);color:var(--txt);
+    border-radius:10px;padding:10px 12px;font-size:14px;width:100%;
+    transition:border-color .16s ease;
+  }
+  select:focus,input:focus,textarea:focus{outline:none;border-color:var(--blue)}
+  label{display:block;color:var(--sub);font-size:12px;margin:10px 0 5px;font-weight:500}
+  .sect{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:15px;margin-bottom:12px}
+  .sect h3{font-size:13.5px;color:var(--txt);margin-bottom:10px;font-weight:600;letter-spacing:-0.01em}
+  .muted{color:var(--sub);font-size:12px;line-height:1.6}
+  .status{font-size:13px;margin-top:8px;min-height:18px;word-break:break-word}
+  .status.ok{color:var(--green)} .status.err{color:var(--red)}
+  .checkrow{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px;color:var(--txt)}
+  .checkrow input[type=checkbox]{width:18px;height:18px;accent-color:var(--blue)}
+  nav{
+    position:fixed;left:0;right:0;bottom:0;z-index:15;
+    background:rgba(18,21,28,0.92);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+    border-top:1px solid var(--line);display:flex;padding-bottom:env(safe-area-inset-bottom);
+  }
+  nav button{
+    flex:1;background:none;border:none;color:var(--sub);padding:9px 2px 8px;font-size:11px;cursor:pointer;
+    display:flex;flex-direction:column;align-items:center;gap:3px;position:relative;font-weight:500;
+  }
+  nav button svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.9;opacity:.85}
+  nav button.active{color:var(--blue);font-weight:600}
+  nav button.active svg{opacity:1}
+  nav button.active::before{
+    content:"";position:absolute;top:0;left:24%;right:24%;height:2px;border-radius:0 0 2px 2px;background:var(--blue);
+  }
+  .mask{position:fixed;inset:0;background:rgba(0,0,0,.72);backdrop-filter:blur(4px);display:none;align-items:flex-end;z-index:50}
+  .mask.show{display:flex}
+  .sheet{background:var(--card);border-top:1px solid var(--line-strong);width:100%;border-radius:18px 18px 0 0;padding:18px 16px 26px;max-height:88vh;overflow:auto}
+  .sheet h3{margin-bottom:10px;font-size:16px;font-weight:600}
+  .banner{background:var(--red);color:#fff;border-radius:10px;padding:9px 12px;font-size:12px;display:none;margin:8px 16px 0}
+  .banner.show{display:block}
+  /* 首次打开引导遮罩 */
+  #onboardingMask{align-items:center;justify-content:center;padding:16px;z-index:80}
+  .ob-card{
+    width:100%;max-width:440px;background:var(--card);border:1px solid var(--line-strong);
+    border-radius:18px;padding:20px 18px 18px;box-shadow:0 24px 56px rgba(0,0,0,0.65);
+  }
+  .ob-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+  .ob-step-pill{font-size:11px;font-weight:600;color:var(--blue);background:var(--blue-dim);padding:3px 10px;border-radius:999px;font-variant-numeric:tabular-nums}
+  .ob-skip{background:none;border:none;color:var(--sub);font-size:12.5px;cursor:pointer;padding:4px 8px}
+  .ob-progress{height:3px;background:rgba(255,255,255,0.08);border-radius:999px;overflow:hidden;margin-bottom:16px}
+  .ob-progress>i{display:block;height:100%;background:var(--blue);transition:width .24s ease}
+  .ob-title{font-size:18px;font-weight:700;letter-spacing:-0.015em;margin-bottom:8px;color:var(--txt)}
+  .ob-desc{font-size:13px;color:var(--sub);line-height:1.65;margin-bottom:12px}
+  .ob-list{list-style:none;display:flex;flex-direction:column;gap:8px;margin-bottom:14px}
+  .ob-list li{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:12.5px;line-height:1.5;color:var(--txt)}
+  .ob-list li b{color:var(--blue)}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="banner" id="selftest"></div>
+<header>
+  <div>
+    <h1>AetherGuard</h1>
+    <span class="sub" id="clockSub">0 个账号 · 30 秒动态码</span>
+  </div>
+  <select id="curAcctSel" onchange="switchAccount(+this.value)" style="margin-left:auto;width:auto;max-width:44%;padding:7px 10px;font-size:12px"></select>
+</header>
+
+<div class="page active" id="page-token"></div>
+
+<div class="page" id="page-codes">
+  <div id="codeAcctSel"></div>
+  <div class="stats">
+    <div class="chip ok"><b id="cntUnused">0</b>未使用</div>
+    <div class="chip used"><b id="cntUsed">0</b>已使用</div>
+  </div>
+  <div class="revocation" onclick="copyRevocation()">撤销码（移除验证器用，点击复制）：<b id="revCode"></b></div>
+  <div class="btnrow" style="margin-bottom:10px">
+    <button class="btn primary" onclick="fetchCodes()">从 Steam 获取备用码</button>
+    <button class="btn" onclick="openManualCodes()">手动录入</button>
+  </div>
+  <div class="btnrow" style="margin-bottom:10px">
+    <button class="btn" onclick="copyUnused()">复制未使用代码</button>
+    <button class="btn" onclick="resetAllCodes()">全部重置为未使用</button>
+  </div>
+  <div class="codes" id="codeGrid"></div>
+</div>
+
+<div class="page" id="page-confirm">
+  <div class="sect">
+    <h3>当前账号</h3>
+    <div class="muted" id="confirmAcctInfo" style="margin-bottom:8px"></div>
+    <select id="confAcctSel" onchange="switchAccount(+this.value)"></select>
+  </div>
+  <div class="sect">
+    <h3>Steam 登录会话（按账号独立保存于本机）</h3>
+    <div class="muted" id="sessionBadge" style="margin-bottom:6px"></div>
+    <label>sessionid</label>
+    <input id="wSid" autocomplete="off" placeholder="留空表示不修改已保存值">
+    <label>steamLoginSecure</label>
+    <textarea id="wSls" rows="2" autocomplete="off" placeholder="留空表示不修改已保存值"></textarea>
+    <div class="btnrow">
+      <button class="btn primary" onclick="autoLogin()">自动登录获取</button>
+      <button class="btn" onclick="saveSession()">手动保存</button>
+      <button class="btn danger" onclick="clearSession()" style="flex:0.65">清除</button>
+    </div>
+    <div class="status" id="steamStatus"></div>
+    <div class="muted" style="margin-top:8px">
+      会话只保存在本机独立存储中，不会上传到明文备份，仅当你在备份页开启「备份包含登录会话」时才随全量备份打包（建议同时设置备份加密密码）。
+    </div>
+  </div>
+  <div class="sect">
+    <h3>待确认事项</h3>
+    <div class="btnrow"><button class="btn primary block" id="loadConfBtn" onclick="loadConfirmations()">从 Steam 拉取待确认事项</button></div>
+    <div class="btnrow">
+      <button class="btn" id="batchAllowBtn" onclick="batchHandle(true)">一键允许市场挂单 (0)</button>
+      <button class="btn danger" id="batchCancelBtn" onclick="batchHandle(false)">一键取消市场挂单 (0)</button>
+    </div>
+    <div class="muted" style="margin-top:8px">一键批量操作仅处理「市场挂单」，交易报价与登录授权需手动逐条核对确认。</div>
+  </div>
+  <div id="confirmList"></div>
+</div>
+
+<div class="page" id="page-backup">
+  <div class="sect">
+    <h3>本地备份与恢复</h3>
+    <div class="btnrow">
+      <button class="btn primary" onclick="exportLocalBackup()">导出到本地</button>
+      <button class="btn" onclick="shareLocalBackup()">分享备份</button>
+      <button class="btn" onclick="pickLocalBackup()">导入恢复</button>
+    </div>
+    <div class="status" id="localBackupStatus"></div>
+    <div class="muted" style="margin-top:6px">支持导出为 JSON 文件或直接从本机/微信接收的备份文件恢复；若设置了备份密码，将使用 AES-256-GCM 加密保护。</div>
+  </div>
+
+  <div class="sect">
+    <h3>备份加密密码（AES-256-GCM）</h3>
+    <div class="status" id="encPassBadge" style="margin-top:0"></div>
+    <div class="btnrow">
+      <button class="btn" onclick="openBackupPassModal()">设置 / 修改备份密码</button>
+      <button class="btn danger" onclick="clearBackupPass()">清除密码</button>
+    </div>
+    <div class="muted" style="margin-top:6px">设置后，本地导出和坚果云上传都会自动加密，换机恢复时输入相同密码即可解密。</div>
+  </div>
+
+  <div class="sect">
+    <h3>坚果云 WebDAV 云备份</h3>
+    <div class="btnrow">
+      <button class="btn primary" onclick="doBackupNow()">立即备份</button>
+      <button class="btn" onclick="doRestoreFromDav()">从坚果云恢复</button>
+    </div>
+    <div class="status" id="backupStatus"></div>
+    <div class="muted" id="lastBackupInfo" style="margin-top:6px"></div>
+    <div class="muted" style="margin-top:4px">备份位置：<span id="davPath" style="word-break:break-all"></span></div>
+    <label class="checkrow">
+      <input type="checkbox" id="chkIncludeSessions" onchange="onIncludeSessionChange()">
+      <span>全量备份包含各账号的 Steam 登录会话 Cookie</span>
+    </label>
+    <label>自动备份周期</label>
+    <select id="intervalSel" onchange="onIntervalChange()">
+      <option value="0">关闭</option>
+      <option value="1">每 1 小时</option>
+      <option value="6">每 6 小时</option>
+      <option value="12">每 12 小时</option>
+      <option value="24">每天（24 小时）</option>
+    </select>
+    <label>服务器地址（完整 https:// 文件 URL）</label>
+    <input id="wUrl" placeholder="https://dav.jianguoyun.com/dav/SteamTokenBackup/steam_tokens.json">
+    <label>坚果云账号</label>
+    <input id="wUser" placeholder="坚果云邮箱">
+    <label>应用密码</label>
+    <input id="wPass" type="password" placeholder="坚果云应用密码（非登录密码）">
+    <div class="btnrow">
+      <button class="btn" onclick="saveWebdav()">保存设置</button>
+      <button class="btn" onclick="testWebdav()">测试连接</button>
+    </div>
+    <div class="status" id="webdavStatus"></div>
+  </div>
+
+  <div class="sect">
+    <h3>AetherSwap 配置导出（当前账号）</h3>
+    <div class="btnrow">
+      <button class="btn" onclick="exportAetherBundle()">保存到本地</button>
+      <button class="btn" onclick="shareAetherBundle()">分享配置包</button>
+    </div>
+    <div class="status" id="aetherExportStatus"></div>
+    <div class="muted" style="margin-top:6px">导出当前账号令牌三件套、Steam 会话与进销存记录，兼容电脑端 AetherSwap「完整导入」。</div>
+  </div>
+
+  <div class="sect">
+    <h3>应用启动保护与隐私</h3>
+    <div class="status" id="pinStatusBadge" style="margin-top:0"></div>
+    <div class="btnrow">
+      <button class="btn" onclick="openPinModal('set')">设置 / 修改 PIN 码</button>
+      <button class="btn danger" onclick="openPinModal('clear')">关闭 PIN 锁</button>
+    </div>
+    <label>后台切回自动锁定间隔</label>
+    <select id="lockTimeoutSel" onchange="saveLockOptions()">
+      <option value="0">每次切回立即锁定</option>
+      <option value="60">离开 1 分钟后锁定</option>
+      <option value="300">离开 5 分钟后锁定</option>
+    </select>
+    <label class="checkrow">
+      <input type="checkbox" id="chkFlagSecure" onchange="saveLockOptions()">
+      <span>防截屏与最近任务隐私遮罩（FLAG_SECURE）</span>
+    </label>
+  </div>
+
+  <div class="sect">
+    <h3>错误诊断与日志导出</h3>
+    <div class="btnrow">
+      <button class="btn primary" onclick="exportErrorLogs()">导出全部错误日志</button>
+      <button class="btn" onclick="shareErrorLogs()">一键分享反馈</button>
+    </div>
+    <div class="btnrow">
+      <button class="btn" onclick="copyErrorLogs()">复制诊断摘要</button>
+    </div>
+    <div class="status" id="diagExportStatus"></div>
+    <div class="muted" style="margin-top:6px">
+      一键汇总 <b>Steam 令牌原生异常、WebView 报错、WebDAV 错误与 AetherSwap 引擎日志</b>。导出前已自动脱敏 Cookie、shared_secret、API Key 与密码，可直接发给开发者排查。
+    </div>
+  </div>
+
+  <div class="sect">
+    <h3>使用引导与版本说明</h3>
+    <div class="btnrow">
+      <button class="btn" onclick="openOnboarding(0)">重新查看使用引导（5 步上手）</button>
+    </div>
+    <div class="muted" style="margin-top:6px">当前为首个公开测试版 <b>v1.0.0-beta.1</b>，随时可重新打开新手引导。</div>
+  </div>
+</div>
+
+<div class="page" id="page-aether">
+  <div class="sect">
+    <h3>内嵌 AetherSwap 引擎（手机本地运行）</h3>
+    <div class="status" id="aetherEngineStatus" style="margin-top:0">正在检测引擎状态…</div>
+    <div class="btnrow">
+      <button class="btn primary" onclick="openAetherConsole()">进入完整控制台</button>
+      <button class="btn" id="aetherToggleBtn" onclick="toggleAetherEngine()">启动引擎</button>
+    </div>
+    <div class="btnrow">
+      <button class="btn" onclick="toggleAetherDiag()">查看引擎诊断日志</button>
+      <button class="btn" onclick="exportErrorLogs()">导出全部错误日志</button>
+    </div>
+    <pre id="aetherDiagBox" style="display:none;margin-top:8px;padding:10px;background:#10141C;border:1px solid #2A3447;border-radius:8px;color:#9FB0C8;font-size:11px;line-height:1.45;white-space:pre-wrap;word-break:break-all;max-height:220px;overflow-y:auto"></pre>
+    <div class="muted" style="margin-top:8px">
+      引擎运行于本机 <code>127.0.0.1:28472</code>（Android 前台服务保活），支持选品分析、BUFF 自动下单、Steam 上架、令牌自动确认与 SQLite 进销存，无需连接电脑。
+    </div>
+  </div>
+
+  <div class="sect">
+    <h3>官方免费 API 数据源（SteamDT + CSQAQ）</h3>
+    <div id="aeApiBadges" class="muted" style="line-height:1.8">正在检测 API Key 配置…</div>
+    <div class="muted" style="margin-top:6px;line-height:1.6">
+      两个平台<b>免费注册登录</b>即可获取官方 Key，开启后与 Steam 市场联合<b>负载均衡</b>，Steam HTTP 429 限流时自动接管：
+      <br>• <b>SteamDT</b>（<code>www.steamdt.com</code> → 个人中心 → API 管理）· 限流：single 60次/分 · batch 1次/分
+      <br>• <b>CSQAQ</b>（<code>csqaq.com</code> → 点右上角头像个人中心）· 限流：1次/秒 · <b>绑定IP 30秒/次</b>
+    </div>
+    <div class="btnrow">
+      <button class="btn primary" onclick="openApiGuide('both')">一键自动引导获取双平台 API（推荐）</button>
+    </div>
+    <div class="btnrow">
+      <button class="btn" onclick="openApiGuide('steamdt')">引导获取 SteamDT Key</button>
+      <button class="btn" onclick="openApiGuide('csqaq')">引导获取 CSQAQ Token</button>
+    </div>
+    <label>SteamDT 官方 API Key（www.steamdt.com）</label>
+    <input id="aeSteamdtKey" type="password" placeholder="粘贴 SteamDT API Key（留空保存不覆盖已存 Key）">
+    <label>CSQAQ 官方 ApiToken（csqaq.com）</label>
+    <input id="aeCsqaqToken" type="password" placeholder="粘贴 CSQAQ ApiToken（留空保存不覆盖已存 Token）">
+    <label>多源调度策略</label>
+    <select id="aeDsMode">
+      <option value="load_balance">三端负载均衡 + 429 自动容灾（推荐）</option>
+      <option value="merge">SteamDT + CSQAQ 双源融合</option>
+      <option value="steamdt">优先 SteamDT</option>
+      <option value="csqaq">优先 CSQAQ</option>
+    </select>
+    <div class="btnrow">
+      <button class="btn" onclick="bindCsqaqIpNow()">立即绑定 CSQAQ 本机 IP</button>
+      <button class="btn" onclick="testOfficialApi('steamdt')">测试 SteamDT</button>
+      <button class="btn" onclick="testOfficialApi('csqaq')">测试 CSQAQ</button>
+    </div>
+    <div class="btnrow">
+      <button class="btn primary" onclick="saveOfficialApis()">保存并启用负载均衡</button>
+    </div>
+    <div class="status" id="aeApiStatus"></div>
+  </div>
+
+  <div class="sect">
+    <h3>双端数据与会话共享</h3>
+    <div id="aetherShareBadges" class="muted" style="line-height:1.8">正在读取共享状态…</div>
+    <div class="btnrow">
+      <button class="btn primary" onclick="syncToAether()">一键同步当前账号到 AetherSwap</button>
+    </div>
+    <div class="btnrow">
+      <button class="btn" onclick="autoLogin()">获取 Steam 会话</button>
+      <button class="btn" onclick="startBuffLogin()">获取 BUFF 会话</button>
+    </div>
+    <div class="btnrow">
+      <button class="btn" onclick="toggleBuffManual()">半手动粘贴 BUFF Cookie</button>
+      <button class="btn danger" onclick="clearBuffSession()" style="flex:0.6">清除 BUFF</button>
+    </div>
+    <div id="buffManualBox" style="display:none;margin-top:10px">
+      <label>BUFF Cookie（需含 session 与 csrf_token）</label>
+      <textarea id="buffCookieInput" rows="2" placeholder="session=...; csrf_token=..."></textarea>
+      <label>User-Agent（可选，留空自动）</label>
+      <input id="buffUaInput" placeholder="Mozilla/5.0 ...">
+      <div class="btnrow">
+        <button class="btn primary" onclick="saveBuffManual()">保存并同步</button>
+      </div>
+    </div>
+    <div class="status" id="aetherSyncStatus"></div>
+  </div>
+
+  <div class="sect">
+    <h3>倒余额进销存概览</h3>
+    <div class="stats" style="margin-top:4px">
+      <div class="chip ok"><b id="aeHoldCnt">0</b>持仓件数</div>
+      <div class="chip"><b id="aeHoldCost">¥0</b>持仓成本</div>
+    </div>
+    <div class="stats" style="margin-top:4px">
+      <div class="chip ok"><b id="aeNetProfit">¥0</b>累计净收益</div>
+      <div class="chip"><b id="aeDiscount">-</b>综合折扣</div>
+    </div>
+    <div class="muted" id="aeStatsSub">已售 0 笔 · 到手 ¥0</div>
+  </div>
+</div>
+
+<nav>
+  <button class="active" data-p="token" onclick="switchTab('token',this)">
+    <svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+    <span>令牌</span>
+  </button>
+  <button data-p="codes" onclick="switchTab('codes',this)">
+    <svg viewBox="0 0 24 24"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+    <span>备用码</span>
+  </button>
+  <button data-p="confirm" onclick="switchTab('confirm',this)">
+    <svg viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+    <span>确认</span>
+  </button>
+  <button data-p="aether" onclick="switchTab('aether',this)">
+    <svg viewBox="0 0 24 24"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
+    <span>倒余额</span>
+  </button>
+  <button data-p="backup" onclick="switchTab('backup',this)">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    <span>设置/安全</span>
+  </button>
+</nav>
+
+<button class="fab" onclick="openAdd()">＋</button>
+
+<!-- 添加账号弹窗 -->
+<div class="mask" id="addMask" onclick="if(event.target===this)closeAdd()">
+  <div class="sheet">
+    <h3>添加 Steam 账号</h3>
+    <label>账号备注名称</label>
+    <input id="addName" placeholder="Steam: 账号名">
+    <label>密钥 / 链接 / 导入内容</label>
+    <textarea id="addSecret" rows="4" oninput="onAddSecretInput()" placeholder="shared_secret、otpauth:// 链接，或粘贴整段 .maFile JSON / WinAuth XML"></textarea>
+    <div class="status" id="importPreview"></div>
+    <div class="btnrow">
+      <button class="btn" onclick="pickAccountFile()">选择 .maFile / XML 文件</button>
+      <button class="btn" onclick="parseImported()">解析粘贴内容</button>
+    </div>
+    <div class="btnrow"><button class="btn primary block" onclick="openBind()">使用账号密码自动绑定新令牌</button></div>
+    <div class="btnrow" style="margin-top:14px">
+      <button class="btn" onclick="closeAdd()">取消</button>
+      <button class="btn primary" onclick="submitAdd()">添加账号</button>
+    </div>
+  </div>
+</div>
+
+<!-- 账号密码自动绑定向导 -->
+<div class="mask" id="bindMask" onclick="if(event.target===this)closeBind()">
+  <div class="sheet">
+    <h3>自动获取 Steam 令牌</h3>
+    <div class="muted" id="bindStep" style="margin-bottom:10px"></div>
+    <div id="bindLogin">
+      <label>Steam 登录账号名</label>
+      <input id="bindUser" autocomplete="username" placeholder="登录名">
+      <label>密码</label>
+      <input id="bindPass" type="password" autocomplete="current-password" placeholder="Steam 密码">
+      <div class="btnrow" style="margin-top:14px">
+        <button class="btn" onclick="closeBind()">取消</button>
+        <button class="btn primary" id="bindLoginBtn" onclick="bindStart()">登录并获取</button>
+      </div>
+      <div class="muted" style="margin-top:8px;color:var(--amber)">
+        密码仅用于本次加密登录 Steam 官方接口，不保存、不进备份。仅适用于<b>尚未绑定手机令牌</b>且已绑定手机号的账号。
+      </div>
+    </div>
+    <div id="bindCode" style="display:none">
+      <div class="muted" id="bindCodeMsg" style="margin:8px 0"></div>
+      <label>邮箱 / 手机验证码</label>
+      <input id="bindCodeInput" placeholder="输入收到的验证码">
+      <div class="btnrow" style="margin-top:12px">
+        <button class="btn" onclick="openBind()">返回重试</button>
+        <button class="btn primary" id="bindCodeBtn" onclick="bindSubmitCode()">提交验证码</button>
+      </div>
+    </div>
+    <div id="bindSms" style="display:none">
+      <div class="muted" style="margin:8px 0">Steam 已向绑定的手机发送短信验证码，令牌数据已下发。输入短信验证码完成绑定：</div>
+      <label>短信验证码</label>
+      <input id="bindSmsInput" placeholder="手机收到的短信验证码">
+      <div class="btnrow" style="margin-top:12px">
+        <button class="btn" onclick="closeBind()">取消</button>
+        <button class="btn primary" id="bindSmsBtn" onclick="bindSubmitSms()">完成绑定</button>
+      </div>
+    </div>
+    <div class="status" id="bindStatus" style="margin-top:10px"></div>
+  </div>
+</div>
+
+<!-- 账号设置弹窗 -->
+<div class="mask" id="editMask" onclick="if(event.target===this)closeEdit()">
+  <div class="sheet">
+    <h3>账号设置</h3>
+    <label>名称</label>
+    <input id="editName">
+    <label>密钥（shared_secret，Base64 / Base32 / otpauth）</label>
+    <input id="editSecret">
+    <label>撤销码（revocation_code，如 R12345）</label>
+    <input id="editRevocation" placeholder="Rxxxxx">
+    <label>SteamID64（确认授权用）</label>
+    <input id="editSteamId" placeholder="76561198...">
+    <label>identity_secret（确认授权用，Base64）</label>
+    <input id="editIdentity" placeholder="从 WinAuth / maFile 导出">
+    <label>device_id（确认授权用）</label>
+    <input id="editDevice" placeholder="android:xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
+    <label>备用码（每行一个，修改会保留已有已用标记）</label>
+    <textarea id="editCodes" rows="4"></textarea>
+    <div class="btnrow">
+      <button class="btn" onclick="exportAccountMaFile()">导出 .maFile</button>
+      <button class="btn" onclick="shareAccountMaFile()">分享 .maFile</button>
+    </div>
+    <div class="btnrow" style="margin-top:12px">
+      <button class="btn danger" onclick="deleteAcct()">删除账号</button>
+      <button class="btn primary" onclick="saveEdit()">保存</button>
+    </div>
+    <div class="btnrow"><button class="btn" onclick="closeEdit()">关闭</button></div>
+  </div>
+</div>
+
+<!-- 手动录入备用码弹窗 -->
+<div class="mask" id="manualCodesMask" onclick="if(event.target===this)closeManualCodes()">
+  <div class="sheet">
+    <h3>手动录入备用码</h3>
+    <div class="muted" style="margin-bottom:8px">每行一个（或以空格/逗号分隔）。保留原有已用状态；留空保存可清空当前账号备用码。</div>
+    <textarea id="manualCodesInput" rows="8" placeholder="例如：&#10;9Q8N2N5&#10;RRFF9K6"></textarea>
+    <div class="btnrow">
+      <button class="btn" onclick="closeManualCodes()">取消</button>
+      <button class="btn primary" onclick="saveManualCodes()">保存备用码</button>
+    </div>
+  </div>
+</div>
+
+<!-- 备份加密/解密密码弹窗 -->
+<div class="mask" id="passMask" onclick="if(event.target===this)closePassModal()">
+  <div class="sheet">
+    <h3 id="passModalTitle">设置备份密码</h3>
+    <div id="passOldRow" style="display:none">
+      <label id="passOldLabel">当前备份密码</label>
+      <input id="passOldInput" type="password" placeholder="输入当前密码">
+    </div>
+    <label id="passNewLabel">新密码</label>
+    <input id="passNewInput" type="password" placeholder="输入密码">
+    <div id="passConfirmRow">
+      <label>确认新密码</label>
+      <input id="passConfirmInput" type="password" placeholder="再次输入确认">
+    </div>
+    <div class="status" id="passModalStatus"></div>
+    <div class="btnrow">
+      <button class="btn" onclick="closePassModal()">取消</button>
+      <button class="btn primary" onclick="submitPassModal()">确定</button>
+    </div>
+  </div>
+</div>
+
+<!-- 首次打开使用引导弹窗 -->
+<div class="mask" id="onboardingMask">
+  <div class="ob-card">
+    <div class="ob-top">
+      <span class="ob-step-pill" id="obStepPill">1 / 5</span>
+      <button class="ob-skip" onclick="skipOnboarding()">跳过引导</button>
+    </div>
+    <div class="ob-progress"><i id="obProgressBar" style="width:20%"></i></div>
+    <div id="obBody"></div>
+    <div class="btnrow" id="obActions" style="margin-top:14px"></div>
+  </div>
+</div>
+
+<script>
+"use strict";
+/* ================= SHA-1 / HMAC-SHA1（纯 JS） ================= */
+function sha1Bytes(bytes){
+  var ml = bytes.length;
+  var withOne = new Uint8Array((((ml + 8) >> 6) + 1) * 64);
+  withOne.set(bytes); withOne[ml] = 0x80;
+  var bitLen = ml * 8;
+  var dv = new DataView(withOne.buffer);
+  dv.setUint32(withOne.length - 4, bitLen >>> 0);
+  dv.setUint32(withOne.length - 8, Math.floor(bitLen / 4294967296));
+  var H = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+  var w = new Int32Array(80);
+  for (var i = 0; i < withOne.length; i += 64) {
+    for (var j = 0; j < 16; j++) w[j] = dv.getInt32(i + j * 4);
+    for (j = 16; j < 80; j++) {
+      var x = w[j-3] ^ w[j-8] ^ w[j-14] ^ w[j-16];
+      w[j] = (x << 1) | (x >>> 31);
+    }
+    var a=H[0],b=H[1],c=H[2],d=H[3],e=H[4];
+    for (j = 0; j < 80; j++) {
+      var f,k;
+      if (j < 20) { f = (b & c) | ((~b) & d); k = 0x5A827999; }
+      else if (j < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1; }
+      else if (j < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC; }
+      else { f = b ^ c ^ d; k = 0xCA62C1D6; }
+      var t = (((a << 5) | (a >>> 27)) + f + e + k + w[j]) | 0;
+      e = d; d = c; c = (b << 30) | (b >>> 2); b = a; a = t;
+    }
+    H[0]=(H[0]+a)|0; H[1]=(H[1]+b)|0; H[2]=(H[2]+c)|0; H[3]=(H[3]+d)|0; H[4]=(H[4]+e)|0;
+  }
+  var out = new Uint8Array(20), odv = new DataView(out.buffer);
+  for (i = 0; i < 5; i++) odv.setInt32(i * 4, H[i]);
+  return out;
+}
+function hmacSha1(key, msg){
+  if (key.length > 64) key = sha1Bytes(key);
+  var ip = new Uint8Array(64 + msg.length), op = new Uint8Array(64 + 20);
+  ip.set(key); op.set(key);
+  for (var i = 0; i < 64; i++) { ip[i] ^= 0x36; op[i] ^= 0x5c; }
+  ip.set(msg, 64); op.set(sha1Bytes(ip), 64);
+  return sha1Bytes(op);
+}
+function strBytes(s){ var u = unescape(encodeURIComponent(s)), a = new Uint8Array(u.length); for (var i=0;i<u.length;i++) a[i]=u.charCodeAt(i); return a; }
+function bytesHex(b){ var s=""; for (var i=0;i<b.length;i++) s += ("0"+b[i].toString(16)).slice(-2); return s; }
+
+function base64Dec(s){
+  var cs = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  s = s.replace(/=+$/,""); var bits=0,val=0,out=[];
+  for (var i=0;i<s.length;i++){ var idx=cs.indexOf(s.charAt(i)); if(idx<0) throw new Error("bad b64"); val=(val<<6)|idx; bits+=6; if(bits>=8){bits-=8;out.push((val>>bits)&0xff);} }
+  return new Uint8Array(out);
+}
+function base32Dec(s){
+  var cs = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  s = s.replace(/=+$/,"").toUpperCase(); var bits=0,val=0,out=[];
+  for (var i=0;i<s.length;i++){ var idx=cs.indexOf(s.charAt(i)); if(idx<0) throw new Error("bad b32"); val=(val<<5)|idx; bits+=5; if(bits>=8){bits-=8;out.push((val>>bits)&0xff);} }
+  return new Uint8Array(out);
+}
+
+/* ================= Steam TOTP & 算法自检 ================= */
+var ALPHA = "23456789BCDFGHJKMNPQRTVWXY";
+function steamCodeFromBytes(key, counter){
+  var msg = new Uint8Array(8), dv = new DataView(msg.buffer);
+  dv.setUint32(0, Math.floor(counter / 4294967296));
+  dv.setUint32(4, counter >>> 0);
+  var h = hmacSha1(key, msg);
+  var o = h[19] & 0x0f;
+  var v = ((h[o] & 0x7f) << 24) | (h[o+1] << 16) | (h[o+2] << 8) | h[o+3];
+  var full = v % 11881376, code = "";
+  for (var i = 0; i < 5; i++) { code += ALPHA.charAt(full % 26); full = Math.floor(full / 26); }
+  return code;
+}
+function runSelfTest(){
+  var errs = [];
+  if (bytesHex(sha1Bytes(strBytes("abc"))) !== "a9993e364706816aba3e25717850c26c9cd0d89d") errs.push("sha1");
+  var k = new Uint8Array(20); k.fill(0x0b);
+  if (bytesHex(hmacSha1(k, strBytes("Hi There"))) !== "b617318655057264e28bc0b6fb378c8ef146be00") errs.push("hmac");
+  // Steam TOTP 公开测试向量：全零 20 字节密钥在 counter=12345678 下生成固定 5 位码 2M2GF
+  var zeroKey = new Uint8Array(20);
+  if (steamCodeFromBytes(zeroKey, 12345678) !== "2M2GF") errs.push("steam-totp");
+  var el = document.getElementById("selftest");
+  if (errs.length && el) { el.textContent = "⚠ 算法自检失败: " + errs.join(","); el.className = "banner show"; }
+}
+function parseSecret(raw){
+  raw = (raw||"").trim().replace(/\s+/g,"");
+  if (/^otpauth:\/\//i.test(raw)) { var m = /[?&]secret=([^&]+)/i.exec(raw); if (m) raw = decodeURIComponent(m[1]); }
+  if (!raw) throw new Error("empty secret");
+  var isB64 = /^[A-Za-z0-9+/]+={0,2}$/.test(raw) && raw.length % 4 === 0;
+  var isB32 = /^[A-Z2-7]+={0,6}$/.test(raw.toUpperCase()) && raw.replace(/=+$/,"").length % 8 === 0;
+  if (isB64) { try { var b = base64Dec(raw); if (b.length === 20) return b; } catch(e){} }
+  if (isB32) return base32Dec(raw);
+  if (isB64) { try { var b2 = base64Dec(raw); if (b2.length >= 10 && b2.length <= 64) return b2; } catch(e){} }
+  try { var b3 = base64Dec(raw); if (b3.length >= 10) return b3; } catch(e){}
+  return base32Dec(raw);
+}
+
+/* ================= 数据模型（零硬编码敏感凭据） ================= */
+function defaultData(){
+  return {
+    version: 2,
+    accounts: [],
+    settings: {
+      backupIntervalHours: 0,
+      backupIncludeSessions: true,
+      webdavUrl: "",
+      webdavUser: "",
+      webdavPass: ""
+    },
+    aether: { purchases: [], sales: [] }
+  };
+}
+var DATA = null, editId = null, curAcct = 0;
+var serverTimeDiff = 0, timeSynced = false;
+
+function loadData(){
+  try {
+    var raw = Native.loadData();
+    DATA = raw && raw.length > 2 ? JSON.parse(raw) : null;
+  } catch(e) { DATA = null; }
+  if (!DATA || !Array.isArray(DATA.accounts)) DATA = defaultData();
+  normalize();
+  persist();
+}
+function normalize(){
+  DATA.settings = DATA.settings || {};
+  if (typeof DATA.settings.backupIntervalHours !== "number") {
+    DATA.settings.backupIntervalHours = Number(DATA.settings.backupIntervalHours) || 0;
+  }
+  if (typeof DATA.settings.backupIncludeSessions !== "boolean") {
+    DATA.settings.backupIncludeSessions = true;
+  }
+  DATA.settings.webdavUrl = String(DATA.settings.webdavUrl || "");
+  DATA.settings.webdavUser = String(DATA.settings.webdavUser || "");
+  DATA.settings.webdavPass = String(DATA.settings.webdavPass || "");
+  DATA.settings.onboardingDone = !!DATA.settings.onboardingDone;
+
+  if (!DATA.aether || typeof DATA.aether !== "object") DATA.aether = {};
+  if (!Array.isArray(DATA.aether.purchases)) DATA.aether.purchases = [];
+  if (!Array.isArray(DATA.aether.sales)) DATA.aether.sales = [];
+  if (!Array.isArray(DATA.accounts)) DATA.accounts = [];
+  DATA.accounts.forEach(function(a, i){
+    if (!a.id) a.id = "acct-" + i + "-" + Date.now() + "-" + Math.floor(Math.random()*1000);
+    a.name = a.name || ("Steam 账号 " + (i + 1));
+    a.secret = a.secret || "";
+    a.revocation_code = a.revocation_code || "";
+    a.steamid = a.steamid || "";
+    a.identity_secret = a.identity_secret || "";
+    a.device_id = a.device_id || "";
+    if (!Array.isArray(a.codes)) a.codes = [];
+    a.codes = a.codes.map(function(c){
+      return (typeof c === "string") ? { c: c.toUpperCase(), used: false } : { c: String((c && c.c) || "").toUpperCase(), used: !!(c && c.used) };
+    }).filter(function(x){ return x.c; });
+  });
+  if (curAcct >= DATA.accounts.length) curAcct = 0;
+}
+function persist(){
+  try { Native.saveData(JSON.stringify(DATA)); } catch(e){}
+}
+
+/* ================= 公共渲染与全局账号联动 ================= */
+function eachNode(sel, fn){ var xs = document.querySelectorAll(sel); for (var i=0;i<xs.length;i++) fn(xs[i]); }
+function switchTab(p, btn){
+  eachNode(".page", function(x){ x.classList.remove("active"); });
+  document.getElementById("page-" + p).classList.add("active");
+  eachNode("nav button", function(b){ b.classList.remove("active"); });
+  if (btn) btn.classList.add("active");
+  if (p === "aether") refreshAetherOverview();
+}
+function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g, function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c];}); }
+function updateHeaderSub(){
+  var el = document.getElementById("clockSub");
+  if (!el) return;
+  var syncTxt = timeSynced ? ("已校时" + (serverTimeDiff === 0 ? "" : (serverTimeDiff > 0 ? (" +" + serverTimeDiff + "s") : (" " + serverTimeDiff + "s")))) : "本机时间";
+  el.textContent = DATA.accounts.length + " 个账号 · " + syncTxt;
+}
+function renderAcctSwitch(){
+  var opts = DATA.accounts.length
+    ? DATA.accounts.map(function(a,i){ return '<option value="'+i+'"'+(i===curAcct?" selected":"")+'>'+esc(a.name)+'</option>'; }).join("")
+    : '<option value="-1">暂无账号</option>';
+  var sel = document.getElementById("curAcctSel");
+  if (sel) sel.innerHTML = opts;
+  var csel = document.getElementById("confAcctSel");
+  if (csel) csel.innerHTML = opts;
+  updateHeaderSub();
+}
+function switchAccount(i, silent){
+  if (i < 0 || !DATA.accounts[i]) return;
+  curAcct = i;
+  keyCache = {}; lastCounter = -1;
+  CONFIRMS = [];
+  renderAcctSwitch(); renderTokens(); renderCodesPage(); fillSession(); renderConfirmList(); updateBatchBtns();
+  var switched = DATA.accounts[i];
+  var pageAether = document.getElementById("page-aether");
+  if (switched && switched.id && (AETHER_RUNNING || (pageAether && pageAether.classList.contains("active")))) {
+    try {
+      window.NativeCallback = window.NativeCallback || {};
+      window.NativeCallback.onAetherSync = function(){ refreshAetherOverview(); };
+      Native.syncToAether(switched.id);
+    } catch(e){}
+  }
+  if (!silent) Native.toast("已切换到 " + DATA.accounts[i].name);
+}
+function curAccount(){ return DATA.accounts[curAcct] || null; }
+
+/* ================= 服务器时间同步 ================= */
+function requestTimeSync(){
+  window.NativeCallback = window.NativeCallback || {};
+  window.NativeCallback.onServerTime = function(ok, diff){
+    if (ok && typeof diff === "number" && !isNaN(diff)) {
+      serverTimeDiff = diff;
+      timeSynced = true;
+      lastCounter = -1;
+      tick();
+      updateHeaderSub();
+    }
+  };
+  try { Native.syncServerTime(); } catch(e){}
+}
+
+/* ================= 令牌页 ================= */
+function renderTokens(){
+  var box = document.getElementById("page-token");
+  if (!DATA.accounts.length) {
+    box.innerHTML = '<div class="empty">'
+      + '<h2>还没有 Steam 令牌账号</h2>'
+      + '<p>本应用不内置任何私人账号或云盘密码，数据仅保存在你的设备中。<br>你可以通过以下方式快速添加或迁移：</p>'
+      + '<div class="btnrow"><button class="btn primary" onclick="openAdd()">添加 / 导入 .maFile</button><button class="btn" onclick="openAdd();openBind()">账号密码绑定</button></div>'
+      + '<div class="btnrow"><button class="btn" onclick="pickLocalBackup()">从本地备份恢复</button><button class="btn" onclick="switchTab(\'backup\',document.querySelector(\'nav button[data-p=backup]\'))">前往云备份</button></div>'
+      + '</div>';
+    return;
+  }
+  var html = "";
+  DATA.accounts.forEach(function(a, i){
+    var isCur = (i === curAcct);
+    html += '<div class="acct'+(isCur?' cur':'')+'" data-i="'+i+'">'
+      + '<div class="row1"><span class="name" onclick="switchAccount('+i+')" style="cursor:pointer">'+esc(a.name)+(isCur?' <span style="color:var(--green);font-size:11px">● 当前</span>':'')+'</span>'
+      + '<button class="gear" onclick="openEdit('+i+')" aria-label="设置">⋯</button></div>'
+      + '<div class="code" id="code-'+i+'" onclick="copyCode('+i+')">-----</div>'
+      + '<div class="bar"><i id="bar-'+i+'"></i></div>'
+      + '<div class="hint"><span>点击验证码复制</span><span>剩余 <b id="remain-'+i+'">30</b> 秒</span></div>'
+      + '<div class="quick">'
+      + '<button class="qbtn" onclick="jumpToAcct('+i+',\'confirm\')">确认授权</button>'
+      + '<button class="qbtn" onclick="jumpToAcct('+i+',\'codes\')">备用码 ('+(a.codes ? a.codes.filter(function(c){return !c.used;}).length : 0)+')</button>'
+      + '</div>'
+      + '</div>';
+  });
+  box.innerHTML = html;
+}
+function jumpToAcct(i, page){
+  switchAccount(i, true);
+  switchTab(page, document.querySelector('nav button[data-p="'+page+'"]'));
+}
+var keyCache = {}, lastCounter = -1;
+function accountKey(a){
+  if (!keyCache[a.id]) {
+    try { keyCache[a.id] = parseSecret(a.secret); } catch(e){ keyCache[a.id] = null; }
+  }
+  return keyCache[a.id];
+}
+function tick(){
+  var now = Date.now() / 1000 + serverTimeDiff;
+  var period = 30;
+  var mod = Math.floor(now) % period;
+  if (mod < 0) mod += period;
+  var remain = period - mod;
+  var counter = Math.floor(now / period);
+  var changed = counter !== lastCounter;
+  lastCounter = counter;
+  for (var i = 0; i < DATA.accounts.length; i++) {
+    var a = DATA.accounts[i];
+    var el = document.getElementById("code-"+i);
+    if (!el) continue;
+    if (changed || el.textContent === "-----") {
+      var k = accountKey(a);
+      var code = k ? steamCodeFromBytes(k, counter) : "密钥错误";
+      if (el.textContent !== code) el.textContent = code;
+    }
+    var bar = document.getElementById("bar-"+i);
+    if (bar) {
+      bar.style.width = (remain/period*100) + "%";
+      bar.className = remain <= 5 ? "warn" : "";
+    }
+    var rm = document.getElementById("remain-"+i);
+    if (rm && rm.textContent != remain) rm.textContent = remain;
+  }
+}
+function copyCode(i){
+  var el = document.getElementById("code-"+i);
+  if (!el) return;
+  try { Native.copyText(el.textContent); } catch(e){}
+  el.classList.add("copied");
+  setTimeout(function(){ if (el) el.classList.remove("copied"); }, 700);
+}
+
+/* ================= 添加 / 导入 / 编辑账号 ================= */
+function openAdd(){
+  document.getElementById("importPreview").textContent = "";
+  document.getElementById("addMask").classList.add("show");
+  document.getElementById("addName").focus();
+}
+function closeAdd(){
+  document.getElementById("addMask").classList.remove("show");
+  document.getElementById("addSecret").value = "";
+  document.getElementById("addName").value = "";
+  document.getElementById("importPreview").textContent = "";
+  window.__importExtra = null;
+}
+function onAddSecretInput(){
+  if (window.__importExtra && document.getElementById("addSecret").value.trim() !== window.__importExtra.secret) {
+    window.__importExtra = null;
+    document.getElementById("importPreview").textContent = "";
+  }
+}
+function pickAccountFile(){
+  try { Native.pickFile("importAccount"); } catch(e){ Native.toast("无法打开文件选择器: " + e); }
+}
+
+function openBind(){
+  document.getElementById("addMask").classList.remove("show");
+  document.getElementById("bindMask").classList.add("show");
+  document.getElementById("bindStep").textContent = "步骤 1/3：输入 Steam 账号密码";
+  document.getElementById("bindLogin").style.display = "block";
+  document.getElementById("bindCode").style.display = "none";
+  document.getElementById("bindSms").style.display = "none";
+  document.getElementById("bindCodeInput").value = "";
+  document.getElementById("bindSmsInput").value = "";
+  document.getElementById("bindStatus").className = "status";
+  document.getElementById("bindStatus").textContent = "";
+  setBindBusy(false);
+  BIND_DATA = null;
+}
+function closeBind(){
+  document.getElementById("bindMask").classList.remove("show");
+  document.getElementById("bindPass").value = "";
+  BIND_DATA = null;
+}
+function setBindBusy(busy){
+  ["bindLoginBtn","bindCodeBtn","bindSmsBtn"].forEach(function(id){
+    var b = document.getElementById(id);
+    if (b) b.disabled = !!busy;
+  });
+}
+var BIND_DATA = null;
+function bindStart(){
+  var u = document.getElementById("bindUser").value.trim();
+  var p = document.getElementById("bindPass").value;
+  if (!u || !p) { Native.toast("请填写账号和密码"); return; }
+  var st = document.getElementById("bindStatus");
+  st.className = "status"; st.textContent = "正在连接 Steam…";
+  setBindBusy(true);
+  window.NativeCallback = window.NativeCallback || {};
+  window.NativeCallback.onBindResult = onBindResult;
+  try { Native.bindStart(u, p); }
+  catch(e) { setBindBusy(false); st.className = "status err"; st.textContent = "调用失败: " + e; }
+}
+function bindSubmitCode(){
+  var c = document.getElementById("bindCodeInput").value.trim();
+  if (!c) { Native.toast("请输入验证码"); return; }
+  var st = document.getElementById("bindStatus");
+  st.className = "status"; st.textContent = "正在验证并请求绑定…";
+  setBindBusy(true);
+  try { Native.bindCode(c, BIND_DATA ? BIND_DATA.confirmationType : 2); }
+  catch(e) { setBindBusy(false); st.className = "status err"; st.textContent = "调用失败: " + e; }
+}
+function bindSubmitSms(){
+  var c = document.getElementById("bindSmsInput").value.trim();
+  if (!c || !BIND_DATA) { Native.toast("请输入短信验证码"); return; }
+  var st = document.getElementById("bindStatus");
+  st.className = "status"; st.textContent = "正在完成绑定…";
+  setBindBusy(true);
+  try { Native.bindSms(c, BIND_DATA.shared_secret); }
+  catch(e) { setBindBusy(false); st.className = "status err"; st.textContent = "调用失败: " + e; }
+}
+function onBindResult(ok, json){
+  setBindBusy(false);
+  var st = document.getElementById("bindStatus");
+  if (!ok) { st.className = "status err"; st.textContent = json; return; }
+  var r;
+  try { r = JSON.parse(json); } catch(e) { st.className="status err"; st.textContent="结果解析失败"; return; }
+  if (r.needCode) {
+    BIND_DATA = r;
+    document.getElementById("bindStep").textContent = "步骤 2/3：输入验证码";
+    document.getElementById("bindLogin").style.display = "none";
+    document.getElementById("bindSms").style.display = "none";
+    document.getElementById("bindCode").style.display = "block";
+    document.getElementById("bindCodeMsg").textContent = r.message || "请输入 Steam Guard 验证码";
+    st.className = "status ok"; st.textContent = "请查看邮箱/手机后输入验证码";
+    return;
+  }
+  if (r.needSms) {
+    BIND_DATA = r;
+    document.getElementById("bindStep").textContent = "步骤 3/3：输入短信码完成绑定";
+    document.getElementById("bindLogin").style.display = "none";
+    document.getElementById("bindCode").style.display = "none";
+    document.getElementById("bindSms").style.display = "block";
+    st.className = "status ok";
+    st.textContent = "令牌数据已生成，撤销码：" + (r.revocation_code || "-");
+    return;
+  }
+  if (r.hasOwnProperty("success")) {
+    if (r.success) {
+      var d = BIND_DATA || {};
+      var acctName = d.accountName || document.getElementById("bindUser").value.trim() || d.steamid;
+      DATA.accounts.push({
+        id: "acct-" + Date.now() + "-" + Math.floor(Math.random()*1000),
+        name: "Steam: " + acctName,
+        secret: d.shared_secret || "",
+        identity_secret: d.identity_secret || "",
+        steamid: d.steamid || "",
+        device_id: d.device_id || "",
+        revocation_code: d.revocation_code || "",
+        codes: (d.recovery_codes||[]).map(function(c){return {c:String(c).toUpperCase(),used:false};})
+      });
+      curAcct = DATA.accounts.length - 1;
+      persist(); keyCache = {}; lastCounter = -1;
+      renderAcctSwitch(); renderTokens(); renderCodesPage(); fillSession();
+      st.className = "status ok"; st.textContent = "绑定成功，账号已保存";
+      setTimeout(function(){ closeBind(); Native.toast("令牌已绑定并保存"); }, 1000);
+    } else {
+      st.className = "status err"; st.textContent = r.message || "绑定失败";
+    }
+  }
+}
+
+/* 解析 maFile JSON / WinAuth XML，兼容大小写与 Session.SteamID */
+function parseImported(){
+  var raw = document.getElementById("addSecret").value.trim();
+  var pv = document.getElementById("importPreview");
+  if (!raw) { Native.toast("请先粘贴 maFile / XML 或选择文件"); return; }
+  var res = { secret:"", identity:"", steamid:"", device:"", revocation:"", codes:[], name:"", base32:"" };
+
+  // 1) maFile JSON
+  try {
+    var o = JSON.parse(raw);
+    if (o && (o.shared_secret || o.SharedSecret)) {
+      res.secret = o.shared_secret || o.SharedSecret || "";
+      res.identity = o.identity_secret || o.IdentitySecret || "";
+      var sess = o.Session || o.session || {};
+      var sid = o.steam_id || o.steamid || o.SteamID || sess.SteamID || sess.steamid || "";
+      res.steamid = sid ? String(sid) : "";
+      res.device = o.device_id || o.DeviceID || "";
+      res.revocation = o.revocation_code || o.RevocationCode || "";
+      if (Array.isArray(o.recovery_codes)) res.codes = o.recovery_codes;
+      else if (Array.isArray(o.backup_codes)) res.codes = o.backup_codes;
+      var aname = o.account_name || o.AccountName || "";
+      res.name = (aname || res.steamid) ? ("Steam: " + (aname || res.steamid)) : "";
+    }
+  } catch(e) {}
+
+  // 2) WinAuth XML
+  if (!res.secret && raw.indexOf("<WinAuth") >= 0) {
+    try {
+      var m = /<name>([^<]*)<\/name>/.exec(raw);
+      if (m) res.name = m[1];
+      var sd = /<secretdata>([^<]*)<\/secretdata>/.exec(raw);
+      if (sd) {
+        var segs = sd[1].trim().split("|");
+        var decoded = null;
+        for (var k = 0; k < segs.length && !decoded; k++) {
+          var hex = segs[k].replace(/\s+/g,"");
+          if (!/^[0-9a-fA-F]+$/.test(hex) || hex.length < 20 || hex.length % 2) continue;
+          try {
+            var js = "";
+            for (var q=0;q+1<hex.length;q+=2) js += String.fromCharCode(parseInt(hex.substr(q,2),16));
+            var cand = JSON.parse(js);
+            if (cand && cand.shared_secret) decoded = cand;
+          } catch(e) {}
+        }
+        if (decoded) {
+          var d = decoded;
+          res.secret = d.shared_secret || "";
+          res.identity = d.identity_secret || "";
+          res.revocation = d.revocation_code || "";
+          res.steamid = String(d.steamid || "");
+          var an = /[?&]account_name=([^&]*)/.exec(d.uri || "");
+          if (an) res.name = "Steam: " + decodeURIComponent(an[1]);
+          if (d.uri) {
+            var bn = /[?&]secret=([^&]+)/.exec(d.uri);
+            if (bn) res.base32 = decodeURIComponent(bn[1]);
+          }
+          for (var k2 = 0; k2 < segs.length; k2++) {
+            var h2 = segs[k2].replace(/\s+/g,"");
+            if (!/^[0-9a-fA-F]+$/.test(h2) || h2.length % 2) continue;
+            try {
+              var t = "";
+              for (var q2=0;q2+1<h2.length;q2+=2) t += String.fromCharCode(parseInt(h2.substr(q2,2),16));
+              if (t.indexOf("android:") === 0) { res.device = t; break; }
+            } catch(e) {}
+          }
+        }
+      }
+    } catch(e) {}
+  }
+
+  var finalSecret = res.secret || res.base32;
+  if (!finalSecret) {
+    if (pv) { pv.className = "status err"; pv.textContent = "未识别为有效的 maFile JSON 或未加密的 WinAuth XML"; }
+    return;
+  }
+  try { parseSecret(finalSecret); } catch(e){
+    if (pv) { pv.className = "status err"; pv.textContent = "密钥解析失败"; }
+    return;
+  }
+  res.secret = finalSecret;
+  document.getElementById("addSecret").value = finalSecret;
+  if (res.name && !document.getElementById("addName").value.trim()) {
+    document.getElementById("addName").value = res.name;
+  }
+  window.__importExtra = res;
+  if (pv) {
+    pv.className = "status ok";
+    pv.textContent = "已解析：SteamID " + (res.steamid || "无")
+      + (res.identity ? " · 含确认密钥" : "")
+      + (res.revocation ? (" · 撤销码 " + res.revocation) : "")
+      + " · 备用码 " + res.codes.length + " 个";
+  }
+}
+
+function submitAdd(){
+  var name = document.getElementById("addName").value.trim() || "Steam 账号";
+  var raw = document.getElementById("addSecret").value.trim();
+  try { parseSecret(raw); } catch(e){ Native.toast("密钥无法识别，请检查"); return; }
+  var ex = window.__importExtra || {};
+  var codes = (ex.codes || []).map(function(c){ return {c:String(c).toUpperCase(), used:false}; });
+  DATA.accounts.push({
+    id: "acct-" + Date.now() + "-" + Math.floor(Math.random()*1000),
+    name: name,
+    secret: raw,
+    revocation_code: ex.revocation || "",
+    steamid: ex.steamid || "",
+    identity_secret: ex.identity || "",
+    device_id: ex.device || "",
+    codes: codes
+  });
+  curAcct = DATA.accounts.length - 1;
+  window.__importExtra = null;
+  persist(); keyCache = {}; lastCounter = -1;
+  renderAcctSwitch(); renderTokens(); renderCodesPage(); fillSession(); renderConfirmList(); updateBatchBtns(); closeAdd();
+  Native.toast("账号已添加");
+}
+
+function openEdit(i){
+  editId = i;
+  var a = DATA.accounts[i];
+  if (!a) return;
+  document.getElementById("editName").value = a.name;
+  document.getElementById("editSecret").value = a.secret;
+  document.getElementById("editRevocation").value = a.revocation_code || "";
+  document.getElementById("editSteamId").value = a.steamid || "";
+  document.getElementById("editIdentity").value = a.identity_secret || "";
+  document.getElementById("editDevice").value = a.device_id || "";
+  document.getElementById("editCodes").value = a.codes.map(function(x){return x.c;}).join("\n");
+  document.getElementById("editMask").classList.add("show");
+}
+function closeEdit(){ document.getElementById("editMask").classList.remove("show"); editId = null; }
+function saveEdit(){
+  if (editId === null || !DATA.accounts[editId]) { closeEdit(); return; }
+  var a = DATA.accounts[editId];
+  a.name = document.getElementById("editName").value.trim() || a.name;
+  var s = document.getElementById("editSecret").value.trim();
+  try { parseSecret(s); a.secret = s; } catch(e){ Native.toast("密钥格式错误"); return; }
+  var old = {};
+  a.codes.forEach(function(x){ old[x.c.toUpperCase()] = !!x.used; });
+  var lines = document.getElementById("editCodes").value.split(/[\s,;]+/).filter(function(x){return x;});
+  a.codes = lines.map(function(c){ c = c.toUpperCase(); return {c:c, used: !!old[c]}; });
+  a.revocation_code = document.getElementById("editRevocation").value.trim();
+  a.steamid = document.getElementById("editSteamId").value.trim();
+  a.identity_secret = document.getElementById("editIdentity").value.trim();
+  a.device_id = document.getElementById("editDevice").value.trim();
+  keyCache = {}; lastCounter = -1;
+  persist(); renderAcctSwitch(); renderTokens(); renderCodesPage(); fillSession(); closeEdit();
+  Native.toast("已保存");
+}
+function deleteAcct(){
+  if (editId === null || !DATA.accounts[editId]) { closeEdit(); return; }
+  if (!confirm("确定删除该账号、备用码记录及本机登录会话？")) return;
+  var removed = DATA.accounts.splice(editId, 1)[0];
+  if (removed && removed.id) {
+    try { Native.clearSession(removed.id); } catch(e){}
+  }
+  curAcct = 0; CONFIRMS = []; keyCache = {}; lastCounter = -1;
+  persist();
+  renderAcctSwitch(); renderTokens(); renderCodesPage(); fillSession(); renderConfirmList(); updateBatchBtns(); closeEdit();
+}
+function exportAccountMaFile(){
+  if (editId === null || !DATA.accounts[editId]) return;
+  var r = Native.exportMaFile(JSON.stringify(DATA.accounts[editId]));
+  if (r) Native.toast(r);
+}
+function shareAccountMaFile(){
+  if (editId === null || !DATA.accounts[editId]) return;
+  try { Native.shareMaFile(JSON.stringify(DATA.accounts[editId])); } catch(e){ Native.toast("分享失败: " + e); }
+}
+
+/* ================= 备用码页（统一使用 curAcct + 独立弹窗录入） ================= */
+function renderCodesPage(){
+  var sel = document.getElementById("codeAcctSel");
+  if (curAcct >= DATA.accounts.length) curAcct = 0;
+  if (DATA.accounts.length > 1) {
+    var opts = DATA.accounts.map(function(a,i){ return '<option value="'+i+'"'+(i===curAcct?" selected":"")+'>'+esc(a.name)+'</option>'; }).join("");
+    sel.innerHTML = '<div class="sect" style="padding:10px"><select onchange="switchAccount(+this.value,true)">'+opts+'</select></div>';
+  } else sel.innerHTML = "";
+  renderCodes();
+}
+function renderCodes(){
+  var a = DATA.accounts[curAcct];
+  var grid = document.getElementById("codeGrid"), rev = document.getElementById("revCode");
+  if (!a) { grid.innerHTML = '<div class="muted">暂无账号</div>'; rev.textContent = "-"; updateCnt(0,0); return; }
+  rev.textContent = a.revocation_code || "（未设置）";
+  grid.innerHTML = a.codes.map(function(x,i){
+    return '<div class="cc'+(x.used?" used":"")+'" onclick="toggleCode('+i+')"><span class="no">'+(i+1)+'</span>'+esc(x.c)+'</div>';
+  }).join("") || '<div class="muted" style="grid-column:1/-1;text-align:center;padding:20px">该账号暂无备用码</div>';
+  var unused = a.codes.filter(function(x){return !x.used;}).length;
+  updateCnt(unused, a.codes.length - unused);
+}
+function updateCnt(u, usedv){
+  document.getElementById("cntUnused").textContent = u;
+  document.getElementById("cntUsed").textContent = usedv;
+}
+function copyRevocation(){
+  var a = DATA.accounts[curAcct];
+  if (!a || !a.revocation_code) { Native.toast("该账号未设置撤销码"); return; }
+  try { Native.copyText(a.revocation_code); } catch(e){}
+}
+function toggleCode(i){
+  var a = DATA.accounts[curAcct];
+  if (!a || !a.codes[i]) return;
+  a.codes[i].used = !a.codes[i].used;
+  persist(); renderCodes(); renderTokens();
+}
+function openManualCodes(){
+  var a = DATA.accounts[curAcct];
+  if (!a) { Native.toast("请先添加账号"); return; }
+  document.getElementById("manualCodesInput").value = a.codes.map(function(x){return x.c;}).join("\n");
+  document.getElementById("manualCodesMask").classList.add("show");
+}
+function closeManualCodes(){
+  document.getElementById("manualCodesMask").classList.remove("show");
+}
+function saveManualCodes(){
+  var a = DATA.accounts[curAcct];
+  if (!a) { closeManualCodes(); return; }
+  var raw = document.getElementById("manualCodesInput").value;
+  var old = {};
+  a.codes.forEach(function(x){ old[x.c.toUpperCase()] = !!x.used; });
+  var lines = raw.split(/[\s,;]+/).filter(function(x){return x;});
+  if (a.codes.length > 0 && lines.length === 0 && !confirm("输入为空，确定清空当前账号的备用码吗？")) return;
+  a.codes = lines.map(function(c){ c = c.toUpperCase(); return {c:c, used: !!old[c]}; });
+  persist(); renderCodes(); renderTokens(); closeManualCodes();
+  Native.toast("已保存 " + a.codes.length + " 个备用码");
+}
+function fetchCodes(){
+  var a = DATA.accounts[curAcct];
+  if (!a) { Native.toast("请先添加账号"); return; }
+  if (!a.steamid) { Native.toast("该账号未配置 SteamID，请在账号设置中补齐"); return; }
+  if (a.codes && a.codes.length) {
+    if (!confirm("该账号已有 " + a.codes.length + " 个备用码。\n\n前往 Steam 官方备用码页面并生成新码（需手机短信或邮箱验证码）后，旧备用码将全部作废。\n\n确定继续？")) return;
+  }
+  try { Native.startRecovery(a.id, a.steamid); }
+  catch(e) { Native.toast("启动失败: " + e); }
+}
+function copyUnused(){
+  var a = DATA.accounts[curAcct];
+  if (!a) return;
+  var list = a.codes.filter(function(x){return !x.used;}).map(function(x){return x.c;});
+  if (!list.length) { Native.toast("没有未使用的代码"); return; }
+  try { Native.copyText(list.join("\n")); } catch(e){}
+}
+function resetAllCodes(){
+  var a = DATA.accounts[curAcct];
+  if (!a) return;
+  if (!confirm("把该账号全部备用码重置为未使用？")) return;
+  a.codes.forEach(function(x){ x.used = false; });
+  persist(); renderCodes(); renderTokens();
+  Native.toast("已重置");
+}
+
+/* ================= 确认授权页（详情增强 + 批量允许/取消） ================= */
+var CONFIRMS = [];
+function confAcctId(){
+  var a = DATA.accounts[curAcct];
+  return a ? a.id : "";
+}
+function fillSession(){
+  var a = DATA.accounts[curAcct];
+  var box = document.getElementById("confirmAcctInfo");
+  if (box) box.textContent = a ? (a.name + " · SteamID " + (a.steamid || "未设置")) : "暂无账号";
+  var badge = document.getElementById("sessionBadge");
+  try {
+    var sid = document.getElementById("wSid"), sls = document.getElementById("wSls");
+    if (!a) {
+      if (badge) badge.textContent = "请先添加账号";
+      sid.value = ""; sls.value = "";
+      sid.placeholder = "sessionid"; sls.placeholder = "steamLoginSecure";
+      return;
+    }
+    var info = JSON.parse(Native.getSessionInfo(a.id));
+    if (badge) {
+      badge.textContent = "当前状态：sessionid " + (info.sidSet ? "✅ 已保存" : "❌ 未设置")
+        + " · steamLoginSecure " + (info.slsSet ? "✅ 已保存" : "❌ 未设置");
+    }
+    sid.value = ""; sls.value = "";
+    sid.placeholder = info.sidSet ? "已保存（留空则保持不变）" : "浏览器 Cookie 里的 sessionid";
+    sls.placeholder = info.slsSet ? "已保存（留空则保持不变）" : "浏览器 Cookie 里的 steamLoginSecure";
+  } catch(e){}
+}
+function autoLogin(){
+  var a = DATA.accounts[curAcct];
+  if (!a) { Native.toast("请先添加账号"); return; }
+  try { Native.startLogin(a.id, a.steamid || ""); }
+  catch(e) { Native.toast("启动登录失败: " + e); }
+}
+function saveSession(){
+  var a = DATA.accounts[curAcct];
+  if (!a) { Native.toast("请先添加账号"); return; }
+  var st = document.getElementById("steamStatus");
+  var sid = document.getElementById("wSid").value.trim();
+  var sls = document.getElementById("wSls").value.trim();
+  if (!sid && !sls) { st.className="status err"; st.textContent="请至少填写一项（仅填一项会保留另一项原值）"; return; }
+  try {
+    Native.saveSession(a.id, sid, sls);
+    st.className = "status ok"; st.textContent = "会话已保存到本机";
+    fillSession();
+  } catch(e) { st.className = "status err"; st.textContent = "保存失败: " + e; }
+}
+function clearSession(){
+  var a = DATA.accounts[curAcct];
+  if (!a) return;
+  if (!confirm("确定清除「" + a.name + "」的本机 Steam 登录会话？")) return;
+  try {
+    Native.clearSession(a.id);
+    fillSession();
+    CONFIRMS = []; renderConfirmList(); updateBatchBtns();
+    var st = document.getElementById("steamStatus");
+    if (st) { st.className = "status"; st.textContent = "已清除该账号会话"; }
+  } catch(e){}
+}
+function loadConfirmations(){
+  var st = document.getElementById("steamStatus");
+  var a = DATA.accounts[curAcct];
+  if (!a) { st.className="status err"; st.textContent="请先添加账号"; return; }
+  if (!a.identity_secret || !a.device_id || !a.steamid) {
+    st.className = "status err";
+    st.textContent = "该账号缺少 SteamID / identity_secret / device_id，请在账号设置中补齐";
+    return;
+  }
+  var loadBtn = document.getElementById("loadConfBtn");
+  if (loadBtn) loadBtn.disabled = true;
+  st.className = "status"; st.textContent = "正在连接 Steam…";
+  window.NativeCallback = window.NativeCallback || {};
+  window.NativeCallback.onConfirmations = function(ok, json){
+    if (loadBtn) loadBtn.disabled = false;
+    onConfirmations(ok, json);
+  };
+  try { Native.getConfirmations(a.id); }
+  catch(e) { if (loadBtn) loadBtn.disabled = false; st.className = "status err"; st.textContent = "调用失败: " + e; }
+}
+function onConfirmations(ok, json){
+  var st = document.getElementById("steamStatus");
+  if (!ok) { st.className = "status err"; st.textContent = "拉取失败: " + json; return; }
+  try {
+    var o = JSON.parse(json);
+    if (!o.success) { st.className = "status err"; st.textContent = "Steam 返回失败: " + (o.message || json); return; }
+    var list = Array.isArray(o.conf) ? o.conf : [];
+    CONFIRMS = list;
+    renderConfirmList();
+    updateBatchBtns();
+    var m = marketItems().length;
+    st.className = "status ok"; st.textContent = "拉取成功，共 " + list.length + " 项（其中市场挂单 " + m + " 项）";
+  } catch(e) { st.className = "status err"; st.textContent = "解析失败: " + e.message; }
+}
+function updateBatchBtns(){
+  var m = marketItems().length;
+  var b1 = document.getElementById("batchAllowBtn");
+  var b2 = document.getElementById("batchCancelBtn");
+  if (b1) b1.textContent = "一键允许市场挂单 (" + m + ")";
+  if (b2) b2.textContent = "一键取消市场挂单 (" + m + ")";
+}
+function confTypeName(t){
+  return ({1:"交易报价",2:"市场挂单",3:"账号登录授权",4:"账号恢复",5:"其他授权"})[t] || ("类型 " + t);
+}
+function confBadgeClass(x){
+  var tn = String(x.type_name || "").toLowerCase();
+  if (tn.indexOf("market") >= 0 || +x.type === 2) return "market";
+  if (tn.indexOf("trade") >= 0 || +x.type === 1) return "trade";
+  if (tn.indexOf("login") >= 0 || +x.type === 3) return "login";
+  return "";
+}
+function formatConfTime(ts){
+  var n = Number(ts);
+  if (!n || isNaN(n)) return "";
+  try { return new Date(n * 1000).toLocaleString(); } catch(e){ return ""; }
+}
+function renderConfirmList(){
+  var el = document.getElementById("confirmList");
+  if (!CONFIRMS.length) {
+    el.innerHTML = '<div class="muted" style="padding:24px;text-align:center">没有待确认事项</div>';
+    return;
+  }
+  el.innerHTML = CONFIRMS.map(function(x, i){
+    var typeLabel = x.type_name || confTypeName(+x.type);
+    var headline = x.headline || typeLabel;
+    var summary = Array.isArray(x.summary) ? x.summary.filter(Boolean).join(" · ") : (x.summary || "");
+    var iconHtml = (x.icon && /^https?:\/\//i.test(x.icon))
+      ? '<img class="conf-icon" src="'+esc(x.icon)+'" onerror="this.style.display=\'none\'">'
+      : '';
+    var tm = formatConfTime(x.creation_time);
+    var allowLabel = x.accept || "允许";
+    var cancelLabel = x.cancel || "取消";
+    return '<div class="conf-card">'
+      + '<div class="conf-head">' + iconHtml
+      + '<div class="conf-meta">'
+      + '<span class="conf-badge '+confBadgeClass(x)+'">'+esc(typeLabel)+'</span>'
+      + '<div class="conf-title">'+esc(headline)+'</div>'
+      + (summary ? '<div class="conf-sum">'+esc(summary)+'</div>' : '')
+      + '<div class="conf-ids">'+(tm ? (esc(tm) + ' · ') : '')+'对象 '+esc(String(x.creator_id || "-"))+' · ID '+esc(String(x.id || "-"))+'</div>'
+      + '</div></div>'
+      + '<div class="btnrow">'
+      + '<button class="btn primary conf-act" onclick="handleConfirm('+i+',true)">'+esc(allowLabel)+'</button>'
+      + '<button class="btn danger conf-act" onclick="handleConfirm('+i+',false)">'+esc(cancelLabel)+'</button>'
+      + '</div></div>';
+  }).join("");
+}
+function marketItems(){
+  return CONFIRMS.filter(function(x){
+    var tn = String(x.type_name || "").toLowerCase();
+    return tn.indexOf("market") >= 0 || (+x.type === 2);
+  });
+}
+function setConfirmBusy(busy){
+  eachNode("#page-confirm .conf-act", function(b){ b.disabled = !!busy; });
+  ["batchAllowBtn","batchCancelBtn","loadConfBtn"].forEach(function(id){
+    var b = document.getElementById(id);
+    if (b) b.disabled = !!busy;
+  });
+}
+function batchHandle(accept){
+  var items = marketItems();
+  if (!items.length) { Native.toast("没有市场挂单可处理"); return; }
+  var actionTxt = accept ? "允许" : "取消";
+  if (!confirm("将一次性" + actionTxt + " " + items.length + " 个市场挂单。\n交易报价和登录授权不会被处理。\n\n确定继续？")) return;
+  var st = document.getElementById("steamStatus");
+  st.className = "status"; st.textContent = "正在批量" + actionTxt + " " + items.length + " 项…";
+  setConfirmBusy(true);
+  window.NativeCallback = window.NativeCallback || {};
+  window.NativeCallback.onBatchResult = function(ok, json){
+    setConfirmBusy(false);
+    try {
+      var r = JSON.parse(json);
+      st.className = "status " + (ok ? "ok" : "err");
+      st.textContent = "完成：成功 " + r.ok + " 项，失败 " + r.fail + " 项" + (r.errors ? "（" + r.errors + "）" : "");
+      if (r.ok > 0) setTimeout(loadConfirmations, 900);
+    } catch(e) {
+      st.className = "status err"; st.textContent = json || "批量处理失败";
+    }
+  };
+  var payload = items.map(function(x){ return { id: String(x.id || ""), nonce: String(x.nonce || "") }; });
+  try { Native.handleBatch(confAcctId(), JSON.stringify(payload), !!accept); }
+  catch(e) { setConfirmBusy(false); st.className = "status err"; st.textContent = "调用失败: " + e; }
+}
+function handleConfirm(i, accept){
+  var x = CONFIRMS[i];
+  if (!x) return;
+  var title = x.headline || x.type_name || ("ID " + (x.creator_id || ""));
+  if (!confirm((accept ? "确定允许" : "确定取消") + "这项确认？\n" + title)) return;
+  var st = document.getElementById("steamStatus");
+  st.className = "status"; st.textContent = "正在提交…";
+  setConfirmBusy(true);
+  window.NativeCallback = window.NativeCallback || {};
+  window.NativeCallback.onHandleResult = function(ok, msg){
+    setConfirmBusy(false);
+    st.className = "status " + (ok ? "ok" : "err");
+    st.textContent = ok ? "已提交成功" : ("提交失败：" + msg);
+    if (ok) setTimeout(loadConfirmations, 800);
+  };
+  try {
+    Native.handleConfirmation(confAcctId(), String(x.id || ""), String(x.nonce || ""), !!accept);
+  } catch(e) { setConfirmBusy(false); st.className = "status err"; st.textContent = "调用失败: " + e; }
+}
+
+/* ================= AetherSwap 导出 ================= */
+function aetherPayload(){
+  var a = DATA.accounts[curAcct];
+  if (!a) { Native.toast("请先添加账号"); return null; }
+  return JSON.stringify({
+    account: a,
+    transactions: {
+      purchases: (DATA.aether && DATA.aether.purchases) || [],
+      sales: (DATA.aether && DATA.aether.sales) || []
+    }
+  });
+}
+function exportAetherBundle(){
+  var p = aetherPayload(); if (!p) return;
+  var el = document.getElementById("aetherExportStatus");
+  var r = Native.exportAetherBundle(p);
+  if (el) el.textContent = r || "";
+}
+function shareAetherBundle(){
+  var p = aetherPayload(); if (!p) return;
+  try { Native.shareAetherBundle(p); } catch(e) { Native.toast("分享失败: " + e); }
+}
+
+/* ================= 备份 / 本地恢复 / 加密 / 应用锁 ================= */
+function refreshMeta(){
+  try {
+    var m = JSON.parse(Native.getMeta());
+    document.getElementById("intervalSel").value = String(m.interval || 0);
+    document.getElementById("lastBackupInfo").textContent =
+      m.lastBackupTime ? ("上次云备份：" + new Date(m.lastBackupTime).toLocaleString()) : "尚未备份过";
+    var ep = document.getElementById("encPassBadge");
+    if (ep) {
+      ep.className = "status " + (m.hasBackupPass ? "ok" : "");
+      ep.textContent = m.hasBackupPass ? "当前状态：✅ 已设置加密密码（导出与上传均加密）" : "当前状态：未设置（备份将以明文 JSON 保存）";
+    }
+    var al = m.appLock || {};
+    var ps = document.getElementById("pinStatusBadge");
+    if (ps) {
+      ps.className = "status " + (al.hasPin ? "ok" : "");
+      ps.textContent = al.hasPin ? "PIN 启动锁：✅ 已开启" : "PIN 启动锁：未开启";
+    }
+    var lts = document.getElementById("lockTimeoutSel");
+    if (lts) lts.value = String(al.timeoutSec != null ? al.timeoutSec : 60);
+    var cfs = document.getElementById("chkFlagSecure");
+    if (cfs) cfs.checked = !!al.flagSecure;
+  } catch(e){}
+}
+function exportLocalBackup(){
+  var st = document.getElementById("localBackupStatus");
+  var r = Native.exportLocalBackup();
+  if (r) { st.className = "status ok"; st.textContent = r; }
+}
+function shareLocalBackup(){
+  try { Native.shareLocalBackup(); } catch(e){ Native.toast("分享失败: " + e); }
+}
+function pickLocalBackup(){
+  try { Native.pickFile("restoreBackup"); } catch(e){ Native.toast("无法打开文件选择器: " + e); }
+}
+
+function onIncludeSessionChange(){
+  DATA.settings = DATA.settings || {};
+  DATA.settings.backupIncludeSessions = !!document.getElementById("chkIncludeSessions").checked;
+  persist();
+}
+function onIntervalChange(){
+  var h = +document.getElementById("intervalSel").value;
+  try {
+    DATA.settings = DATA.settings || {};
+    DATA.settings.backupIntervalHours = h; persist();
+    Native.setAutoBackup(h);
+    Native.toast(h > 0 ? ("已开启每 " + h + " 小时自动备份") : "已关闭自动备份");
+    refreshMeta();
+  } catch(e){}
+}
+function doBackupNow(){
+  var st = document.getElementById("backupStatus");
+  st.className = "status"; st.textContent = "正在上传坚果云…";
+  window.NativeCallback = window.NativeCallback || {};
+  window.NativeCallback.onBackupResult = function(ok, msg){
+    st.className = "status " + (ok ? "ok" : "err");
+    st.textContent = msg;
+    refreshMeta();
+  };
+  try { Native.backupNow(); } catch(e){ st.className = "status err"; st.textContent = "调用失败: " + e; }
+}
+function applyRestoredDataJson(json, statusEl){
+  var d = JSON.parse(json);
+  if (!d || !Array.isArray(d.accounts)) throw new Error("备份里没有有效的 accounts 数据");
+  DATA = d; curAcct = 0; CONFIRMS = [];
+  normalize(); persist();
+  keyCache = {}; lastCounter = -1;
+  renderAcctSwitch(); renderTokens(); renderCodesPage(); fillWebdav(); fillSession(); renderConfirmList(); updateBatchBtns();
+  try { Native.setAutoBackup(+(DATA.settings.backupIntervalHours || 0)); } catch(e){}
+  refreshMeta();
+  if (statusEl) { statusEl.className = "status ok"; statusEl.textContent = "恢复成功（共 " + DATA.accounts.length + " 个账号）"; }
+  Native.toast("恢复成功");
+}
+var PENDING_LOCAL_RAW = null;
+function doRestoreFromDav(password){
+  if (password === undefined && !confirm("将从坚果云下载数据并覆盖本机账号与备用码，继续？")) return;
+  var st = document.getElementById("backupStatus");
+  st.className = "status"; st.textContent = "正在从坚果云下载…";
+  window.NativeCallback = window.NativeCallback || {};
+  window.NativeCallback.onRestoreResult = function(ok, payload){
+    if (!ok) {
+      if (payload === "NEED_PASSWORD") {
+        st.className = "status"; st.textContent = "云端备份已加密，请输入解密密码";
+        openDecryptPrompt("dav", "");
+        return;
+      }
+      st.className = "status err"; st.textContent = "恢复失败：" + payload;
+      return;
+    }
+    try { applyRestoredDataJson(payload, st); }
+    catch(e) { st.className = "status err"; st.textContent = "恢复失败：" + e.message; }
+  };
+  try { Native.restoreBackup(password || ""); } catch(e){ st.className = "status err"; st.textContent = "调用失败: " + e; }
+}
+function restoreFromLocalContent(rawJson, password){
+  var st = document.getElementById("localBackupStatus");
+  try {
+    var r = JSON.parse(Native.restoreLocalJson(rawJson, password || ""));
+    if (r.ok) {
+      if (confirm("已解析本地备份，确定覆盖当前本机数据？")) {
+        applyRestoredDataJson(r.data, st);
+      }
+      PENDING_LOCAL_RAW = null;
+    } else if (r.error === "NEED_PASSWORD") {
+      PENDING_LOCAL_RAW = rawJson;
+      openDecryptPrompt("local", "");
+    } else {
+      st.className = "status err"; st.textContent = "恢复失败：" + r.error;
+    }
+  } catch(e) {
+    st.className = "status err"; st.textContent = "恢复失败：" + e.message;
+  }
+}
+
+function fillWebdav(){
+  var s = DATA.settings || {};
+  document.getElementById("wUrl").value = s.webdavUrl || "";
+  document.getElementById("wUser").value = s.webdavUser || "";
+  document.getElementById("wPass").value = s.webdavPass || "";
+  document.getElementById("davPath").textContent = s.webdavUrl || "（未设置）";
+  var chk = document.getElementById("chkIncludeSessions");
+  if (chk) chk.checked = (s.backupIncludeSessions !== false);
+}
+function saveWebdav(){
+  var st = document.getElementById("webdavStatus");
+  var url = document.getElementById("wUrl").value.trim();
+  var user = document.getElementById("wUser").value.trim();
+  var pass = document.getElementById("wPass").value.trim();
+  if (url && !/^https:\/\/\S+$/i.test(url)) {
+    st.className = "status err";
+    st.textContent = "地址无效：必须以 https:// 开头，且指向完整文件路径";
+    return;
+  }
+  if ((user && !pass) || (!user && pass)) {
+    st.className = "status err";
+    st.textContent = "账号和应用密码需同时填写（或都留空清空配置）";
+    return;
+  }
+  DATA.settings = DATA.settings || {};
+  DATA.settings.webdavUrl = url;
+  DATA.settings.webdavUser = user;
+  DATA.settings.webdavPass = pass;
+  persist();
+  fillWebdav();
+  st.className = "status ok"; st.textContent = "已保存";
+  refreshMeta();
+}
+function testWebdav(){
+  var st = document.getElementById("webdavStatus");
+  st.className = "status"; st.textContent = "正在测试连接…";
+  window.NativeCallback = window.NativeCallback || {};
+  window.NativeCallback.onWebdavTest = function(ok, msg){
+    st.className = "status " + (ok ? "ok" : "err");
+    st.textContent = msg;
+  };
+  try { Native.testWebdav(); } catch(e){ st.className = "status err"; st.textContent = "调用失败: " + e; }
+}
+
+/* ================= 通用密码/PIN 弹窗 ================= */
+var PASS_MODE = ""; // backupSet | decryptDav | decryptLocal | pinSet | pinClear
+function openPassModalBase(mode, title, showOld, oldLbl, newLbl, showConfirm){
+  PASS_MODE = mode;
+  document.getElementById("passModalTitle").textContent = title;
+  document.getElementById("passOldRow").style.display = showOld ? "block" : "none";
+  document.getElementById("passOldLabel").textContent = oldLbl || "当前密码";
+  document.getElementById("passNewLabel").textContent = newLbl || "新密码";
+  document.getElementById("passConfirmRow").style.display = showConfirm ? "block" : "none";
+  document.getElementById("passOldInput").value = "";
+  document.getElementById("passNewInput").value = "";
+  document.getElementById("passConfirmInput").value = "";
+  document.getElementById("passModalStatus").className = "status";
+  document.getElementById("passModalStatus").textContent = "";
+  var isPin = (mode === "pinSet" || mode === "pinClear");
+  var typ = isPin ? "password" : "password";
+  document.getElementById("passNewInput").inputMode = isPin ? "numeric" : "text";
+  document.getElementById("passOldInput").inputMode = isPin ? "numeric" : "text";
+  document.getElementById("passConfirmInput").inputMode = isPin ? "numeric" : "text";
+  document.getElementById("passNewLabel").style.display = (mode === "pinClear") ? "none" : "block";
+  document.getElementById("passNewInput").style.display = (mode === "pinClear") ? "none" : "block";
+  document.getElementById("passMask").classList.add("show");
+}
+function closePassModal(){
+  document.getElementById("passMask").classList.remove("show");
+  PASS_MODE = "";
+}
+function openBackupPassModal(){
+  var has = Native.hasBackupPassword();
+  openPassModalBase("backupSet", has ? "修改备份加密密码" : "设置备份加密密码",
+    has, "原备份密码", "新备份密码（建议 8 位以上）", true);
+}
+function clearBackupPass(){
+  if (!Native.hasBackupPassword()) { Native.toast("当前未设置备份密码"); return; }
+  openPassModalBase("backupClear", "清除备份加密密码", true, "请输入当前备份密码", "", false);
+  document.getElementById("passNewLabel").style.display = "none";
+  document.getElementById("passNewInput").style.display = "none";
+}
+function openDecryptPrompt(target, hint){
+  openPassModalBase(target === "dav" ? "decryptDav" : "decryptLocal",
+    "输入备份解密密码", false, "", "解密密码", false);
+  if (hint) {
+    var st = document.getElementById("passModalStatus");
+    st.className = "status err"; st.textContent = hint;
+  }
+}
+function openPinModal(act){
+  var m = JSON.parse(Native.getMeta());
+  var hasPin = !!(m.appLock && m.appLock.hasPin);
+  if (act === "clear") {
+    if (!hasPin) { Native.toast("当前未开启 PIN 锁"); return; }
+    openPassModalBase("pinClear", "关闭 PIN 启动锁", true, "输入当前 PIN 码", "", false);
+  } else {
+    openPassModalBase("pinSet", hasPin ? "修改 PIN 启动锁" : "设置 PIN 启动锁",
+      hasPin, "当前 PIN 码", "新 PIN 码（4-8 位数字）", true);
+  }
+}
+function submitPassModal(){
+  var st = document.getElementById("passModalStatus");
+  var oldV = document.getElementById("passOldInput").value;
+  var newV = document.getElementById("passNewInput").value;
+  var cfmV = document.getElementById("passConfirmInput").value;
+  if (PASS_MODE === "backupSet") {
+    if (!newV || newV.length < 4) { st.className="status err"; st.textContent="密码长度至少 4 位"; return; }
+    if (newV !== cfmV) { st.className="status err"; st.textContent="两次输入的密码不一致"; return; }
+    if (!Native.setBackupPassword(oldV, newV)) { st.className="status err"; st.textContent="原密码错误"; return; }
+    closePassModal(); refreshMeta(); Native.toast("备份加密密码已更新");
+  } else if (PASS_MODE === "backupClear") {
+    if (!Native.setBackupPassword(oldV, "")) { st.className="status err"; st.textContent="当前密码错误"; return; }
+    closePassModal(); refreshMeta(); Native.toast("已清除备份加密密码");
+  } else if (PASS_MODE === "decryptDav") {
+    if (!newV) { st.className="status err"; st.textContent="请输入解密密码"; return; }
+    closePassModal(); doRestoreFromDav(newV);
+  } else if (PASS_MODE === "decryptLocal") {
+    if (!newV) { st.className="status err"; st.textContent="请输入解密密码"; return; }
+    var raw = PENDING_LOCAL_RAW;
+    closePassModal();
+    if (raw) restoreFromLocalContent(raw, newV);
+  } else if (PASS_MODE === "pinSet") {
+    if (newV !== cfmV) { st.className="status err"; st.textContent="两次输入的 PIN 码不一致"; return; }
+    var err = Native.setAppPin(oldV, newV);
+    if (err) { st.className="status err"; st.textContent=err; return; }
+    closePassModal(); refreshMeta(); Native.toast("PIN 启动锁已启用");
+  } else if (PASS_MODE === "pinClear") {
+    var err2 = Native.clearAppPin(oldV);
+    if (err2) { st.className="status err"; st.textContent=err2; return; }
+    closePassModal(); refreshMeta(); Native.toast("PIN 启动锁已关闭");
+  }
+}
+function saveLockOptions(){
+  var sec = document.getElementById("chkFlagSecure").checked;
+  var tout = +document.getElementById("lockTimeoutSel").value;
+  try { Native.setLockOptions(!!sec, tout); Native.toast("安全选项已生效"); } catch(e){}
+}
+
+/* ================= 原生异步回调 & 内嵌 AetherSwap 联动 ================= */
+var AETHER_RUNNING = false;
+var AETHER_LAST_ERR = "";
+function refreshAetherOverview(){
+  window.NativeCallback = window.NativeCallback || {};
+  window.NativeCallback.onAetherOverview = function(json){
+    try {
+      var o = JSON.parse(json);
+      AETHER_RUNNING = !!o.running;
+      var es = document.getElementById("aetherEngineStatus");
+      var tb = document.getElementById("aetherToggleBtn");
+      if (o.running) AETHER_LAST_ERR = "";
+      if (es) {
+        if (o.running) {
+          es.className = "status ok";
+          es.textContent = "运行中：127.0.0.1:" + (o.port || 28472);
+        } else if (!o.ok && o.error) {
+          es.className = "status err";
+          es.textContent = "异常: " + o.error;
+        } else if (AETHER_LAST_ERR) {
+          es.className = "status err";
+          es.textContent = "启动失败: " + AETHER_LAST_ERR;
+        } else {
+          es.className = "status";
+          es.textContent = "未运行（点击启动或直接进入控制台）";
+        }
+      }
+      if (tb) tb.textContent = o.running ? "停止引擎" : "启动引擎";
+
+      var curA = curAccount();
+      var sInfo = { sidSet:false, slsSet:false };
+      try { if (curA) sInfo = JSON.parse(Native.getSessionInfo(curA.id)); } catch(e){}
+      var bInfo = { hasSession:false, hasCsrf:false };
+      try { bInfo = JSON.parse(Native.getBuffSessionInfo()); } catch(e){}
+
+      var badges = document.getElementById("aetherShareBadges");
+      if (badges) {
+        badges.innerHTML =
+          '<div>当前令牌账号：<b>' + esc(curA ? curA.name : "未添加") + '</b></div>'
+          + '<div>令牌密钥（shared_secret / confirm）：' + ((curA && curA.secret && curA.identity_secret) ? '✅ 已就绪' : '⚠️ 不完整') + '</div>'
+          + '<div>Steam 登录会话：' + ((sInfo.sidSet && sInfo.slsSet) ? '✅ 已保存' : (o.steamSessionReady ? '✅ Aether已保存' : '❌ 未获取')) + '</div>'
+          + '<div>网易 BUFF 会话：' + ((bInfo.hasSession || o.buffSessionReady) ? ((bInfo.hasCsrf || o.buffHasCsrf) ? '✅ session + csrf_token' : '⚠️ 仅有 session，缺 csrf_token') : '❌ 未获取') + '</div>'
+          + '<div>AetherSwap 当前账号：' + esc((o.currentAccount && (o.currentAccount.display_name || o.currentAccount.username)) || "未同步") + '</div>';
+      }
+      var apiBadges = document.getElementById("aeApiBadges");
+      if (apiBadges) {
+        var rl = o.rateLimits || {};
+        var qaRl = rl.csqaq || {};
+        var dtRl = rl.steamdt || {};
+        var qaIp = o.csqaqBoundIp || qaRl.bound_ip || "";
+        apiBadges.innerHTML =
+          '<div>SteamDT 官方 API Key：' + (o.steamdtApiReady ? ('✅ 已配置 (' + esc(o.steamdtKeyPreview || "已保存") + ')') : '⚠️ 未配置（点击下方一键自动引导获取）') + '</div>'
+          + '<div>CSQAQ 官方 ApiToken：' + (o.csqaqApiReady ? ('✅ 已配置 (' + esc(o.csqaqTokenPreview || "已保存") + ')' + (qaIp ? (' · 已绑 IP: ' + esc(qaIp)) : ' · 待绑定本机 IP')) : '⚠️ 未配置（点击下方一键自动引导获取）') + '</div>'
+          + '<div class="muted" style="font-size:11px;margin-top:2px">限流配额 · SteamDT single ' + (dtRl.single_used_60s || 0) + '/60(每分) · CSQAQ ' + (qaRl.requests_last_minute || 0) + '/60(1次/秒, 绑IP 30秒/次)</div>';
+      }
+      var dsSel = document.getElementById("aeDsMode");
+      if (dsSel && o.dataSourceMode) dsSel.value = o.dataSourceMode;
+      var st = o.stats || {};
+      var setTxt = function(id, v){ var el = document.getElementById(id); if (el) el.textContent = v; };
+      setTxt("aeHoldCnt", String(st.holdingCount || 0));
+      setTxt("aeHoldCost", "¥" + (st.holdingCost || 0));
+      setTxt("aeNetProfit", "¥" + (st.netProfit || 0));
+      setTxt("aeDiscount", st.discountRate ? (st.discountRate + "%") : "-");
+      setTxt("aeStatsSub", "已售 " + (st.soldCount || 0) + " 笔 · 成本 ¥" + (st.soldCost || 0) + " · 到手 ¥" + (st.soldNet || 0));
+    } catch(e){}
+  };
+  try { Native.getAetherOverview(); } catch(e){}
+}
+function toggleAetherDiag(){
+  var box = document.getElementById("aetherDiagBox");
+  if (!box) return;
+  if (box.style.display !== "none") {
+    box.style.display = "none";
+    return;
+  }
+  box.style.display = "block";
+  box.textContent = "正在读取引擎诊断日志…";
+  window.NativeCallback = window.NativeCallback || {};
+  window.NativeCallback.onAetherDiagnostics = function(text){
+    var b = document.getElementById("aetherDiagBox");
+    if (b) b.textContent = text || "(无日志)";
+  };
+  try { Native.getAetherDiagnostics(); } catch(e){ box.textContent = "读取失败: " + e; }
+}
+function openOfficialApiSite(url){
+  try { Native.openExternalUrl(url); } catch(e){ Native.toast("请用浏览器访问: " + url); }
+}
+function openApiGuide(provider){
+  try { Native.openApiGuide(provider || "both"); }
+  catch(e){
+    openOfficialApiSite(provider === "csqaq" ? "https://csqaq.com/home" : "https://www.steamdt.com/");
+  }
+}
+function bindCsqaqIpNow(){
+  var st = document.getElementById("aeApiStatus");
+  var tokEl = document.getElementById("aeCsqaqToken");
+  var tokVal = tokEl ? tokEl.value.trim() : "";
+  if (st) { st.className = "status"; st.textContent = "正在绑定本机公网 IP 到 CSQAQ 白名单…"; }
+  window.NativeCallback = window.NativeCallback || {};
+  window.NativeCallback.onCsqaqIpBound = function(json){
+    try {
+      var r = JSON.parse(json);
+      if (st) {
+        st.className = "status " + (r.ok ? "ok" : "err");
+        st.textContent = r.message || r.error || json;
+      }
+    } catch(e){
+      if (st) { st.className = "status err"; st.textContent = String(json || e); }
+    }
+    refreshAetherOverview();
+  };
+  try { Native.bindCsqaqIp(tokVal); } catch(e){
+    if (st) { st.className = "status err"; st.textContent = "绑定调用失败: " + e; }
+  }
+}
+function testOfficialApi(provider){
+  var st = document.getElementById("aeApiStatus");
+  var keyEl = document.getElementById(provider === "csqaq" ? "aeCsqaqToken" : "aeSteamdtKey");
+  var keyVal = keyEl ? keyEl.value.trim() : "";
+  if (st) { st.className = "status"; st.textContent = "正在测试 " + provider.toUpperCase() + " 官方 API…"; }
+  window.NativeCallback = window.NativeCallback || {};
+  window.NativeCallback.onOfficialApiTested = function(prov, json){
+    try {
+      var r = JSON.parse(json);
+      if (st) {
+        st.className = "status " + (r.ok ? "ok" : "err");
+        st.textContent = r.message || r.error || json;
+      }
+    } catch(e){
+      if (st) { st.className = "status err"; st.textContent = String(json || e); }
+    }
+  };
+  try { Native.testOfficialApiKey(provider, keyVal); } catch(e){
+    if (st) { st.className = "status err"; st.textContent = "测试调用失败: " + e; }
+  }
+}
+function saveOfficialApis(){
+  var st = document.getElementById("aeApiStatus");
+  var dtKey = (document.getElementById("aeSteamdtKey").value || "").trim();
+  var qaTok = (document.getElementById("aeCsqaqToken").value || "").trim();
+  var mode = document.getElementById("aeDsMode").value || "load_balance";
+  if (st) { st.className = "status"; st.textContent = "正在保存并启用官方 API 负载均衡…"; }
+  window.NativeCallback = window.NativeCallback || {};
+  window.NativeCallback.onOfficialApiSaved = function(json){
+    try {
+      var r = JSON.parse(json);
+      if (st) {
+        st.className = "status " + (r.ok ? "ok" : "err");
+        st.textContent = r.message || r.error || json;
+      }
+      if (r.ok) {
+        document.getElementById("aeSteamdtKey").value = "";
+        document.getElementById("aeCsqaqToken").value = "";
+      }
+    } catch(e){
+      if (st) { st.className = "status err"; st.textContent = String(json || e); }
+    }
+    refreshAetherOverview();
+  };
+  try { Native.saveOfficialApiKeys(dtKey, qaTok, mode); } catch(e){
+    if (st) { st.className = "status err"; st.textContent = "保存失败: " + e; }
+  }
+}
+function toggleAetherEngine(){
+  var es = document.getElementById("aetherEngineStatus");
+  window.NativeCallback = window.NativeCallback || {};
+  window.NativeCallback.onAetherEngine = function(json){
+    try {
+      var r = JSON.parse(json);
+      if (!r.ok) {
+        AETHER_LAST_ERR = r.error || json || "未知启动错误";
+        if (es) { es.className = "status err"; es.textContent = "启动失败: " + AETHER_LAST_ERR; }
+      } else {
+        AETHER_LAST_ERR = "";
+      }
+    } catch(e){
+      AETHER_LAST_ERR = String(json || e);
+      if (es) { es.className = "status err"; es.textContent = "启动失败: " + AETHER_LAST_ERR; }
+    }
+    refreshAetherOverview();
+  };
+  try {
+    if (AETHER_RUNNING) {
+      AETHER_LAST_ERR = "";
+      if (es) { es.className = "status"; es.textContent = "正在停止引擎…"; }
+      Native.stopAetherEngine();
+    } else {
+      AETHER_LAST_ERR = "";
+      if (es) { es.className = "status"; es.textContent = "正在启动 Python 引擎，首次启动约需 5-15 秒…"; }
+      var a = curAccount();
+      Native.startAetherEngine(a ? a.id : "");
+    }
+  } catch(e){
+    AETHER_LAST_ERR = String(e);
+    if (es) { es.className="status err"; es.textContent="调用失败: " + e; }
+  }
+}
+function openAetherConsole(){
+  var a = curAccount();
+  try { Native.openAetherConsole(a ? a.id : ""); } catch(e){ Native.toast("无法打开控制台: " + e); }
+}
+function syncToAether(){
+  var a = curAccount();
+  if (!a) { Native.toast("请先添加账号"); return; }
+  var st = document.getElementById("aetherSyncStatus");
+  if (st) { st.className = "status"; st.textContent = "正在同步…"; }
+  window.NativeCallback = window.NativeCallback || {};
+  window.NativeCallback.onAetherSync = function(json){
+    try {
+      var r = JSON.parse(json);
+      if (st) {
+        st.className = "status " + (r.ok ? "ok" : "err");
+        st.textContent = r.ok ? "已将令牌密钥、Steam/BUFF 会话同步到内嵌 AetherSwap" : ("同步失败: " + (r.error || json));
+      }
+    } catch(e){}
+    refreshAetherOverview();
+  };
+  try { Native.syncToAether(a.id); } catch(e){ if (st) { st.className="status err"; st.textContent="同步失败: " + e; } }
+}
+function startBuffLogin(){
+  try { Native.startBuffLogin(); } catch(e){ Native.toast("无法打开 BUFF 登录页: " + e); }
+}
+function toggleBuffManual(){
+  var box = document.getElementById("buffManualBox");
+  if (box) box.style.display = (box.style.display === "none") ? "block" : "none";
+}
+function saveBuffManual(){
+  var ck = document.getElementById("buffCookieInput").value.trim();
+  var ua = document.getElementById("buffUaInput").value.trim();
+  var st = document.getElementById("aetherSyncStatus");
+  if (!ck || ck.indexOf("session=") < 0) {
+    if (st) { st.className="status err"; st.textContent="BUFF Cookie 需包含 session=..."; }
+    return;
+  }
+  window.NativeCallback = window.NativeCallback || {};
+  window.NativeCallback.onBuffSaved = function(json){
+    try {
+      var r = JSON.parse(json);
+      if (st) {
+        st.className = "status " + (r.ok ? "ok" : "err");
+        st.textContent = r.ok ? "BUFF 会话已保存并同步" : ("保存失败: " + (r.error || json));
+      }
+      if (r.ok) {
+        document.getElementById("buffCookieInput").value = "";
+        document.getElementById("buffManualBox").style.display = "none";
+      }
+    } catch(e){}
+    refreshAetherOverview();
+  };
+  try { Native.saveBuffSessionManual(ck, ua); } catch(e){}
+}
+function clearBuffSession(){
+  if (!confirm("确定清除本机保存的 BUFF 登录会话？")) return;
+  window.NativeCallback = window.NativeCallback || {};
+  window.NativeCallback.onBuffSaved = function(){
+    var st = document.getElementById("aetherSyncStatus");
+    if (st) { st.className="status"; st.textContent="已清除 BUFF 会话"; }
+    refreshAetherOverview();
+  };
+  try { Native.clearBuffSession(); } catch(e){}
+}
+
+window.NativeCallback = window.NativeCallback || {};
+window.NativeCallback.onDataChanged = function(){
+  try {
+    var raw = Native.loadData();
+    if (raw && raw.length > 2) { DATA = JSON.parse(raw); normalize(); persist(); }
+    renderAcctSwitch(); renderTokens(); renderCodesPage(); fillSession(); refreshAetherOverview();
+    Native.toast("数据已更新");
+  } catch(e) {}
+};
+window.NativeCallback.onResumeCheck = function(){
+  fillSession();
+  requestTimeSync();
+  refreshAetherOverview();
+};
+window.NativeCallback.onFilePicked = function(purpose, name, content){
+  if (purpose === "importAccount") {
+    document.getElementById("addSecret").value = content;
+    parseImported();
+  } else if (purpose === "restoreBackup") {
+    restoreFromLocalContent(content, "");
+  }
+};
+
+/* ================= 全局错误采集与日志导出 ================= */
+if (typeof window !== "undefined") {
+  window.onerror = function(msg, src, line, col) {
+    try {
+      if (typeof Native !== "undefined" && Native.logClientError) {
+        Native.logClientError("JS", String(msg) + " @ " + String(src || "") + ":" + (line || 0) + ":" + (col || 0));
+      }
+    } catch(e) {}
+  };
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("unhandledrejection", function(ev) {
+      try {
+        if (typeof Native !== "undefined" && Native.logClientError) {
+          var reason = ev && ev.reason ? (ev.reason.stack || ev.reason.message || String(ev.reason)) : "Unhandled Promise Rejection";
+          Native.logClientError("Promise", String(reason).slice(0, 600));
+        }
+      } catch(e) {}
+    });
+  }
+}
+
+function exportErrorLogs() {
+  var st = document.getElementById("diagExportStatus");
+  if (st) { st.className = "status"; st.textContent = "正在打包并脱敏完整错误日志…"; }
+  window.NativeCallback = window.NativeCallback || {};
+  window.NativeCallback.onErrorLogExported = function(ok, msg) {
+    if (st) {
+      st.className = "status " + (ok ? "ok" : "err");
+      st.textContent = msg || (ok ? "已导出错误日志" : "导出失败");
+    }
+  };
+  try { Native.exportFullErrorLogs(); } catch(e) {
+    if (st) { st.className = "status err"; st.textContent = "调用失败: " + e; }
+  }
+}
+
+function shareErrorLogs() {
+  try { Native.shareFullErrorLogs(); } catch(e) {
+    try { Native.toast("分享失败: " + e); } catch(_){}
+  }
+}
+
+function copyErrorLogs() {
+  try { Native.copyFullErrorLogs(); } catch(e) {
+    try { Native.toast("复制失败: " + e); } catch(_){}
+  }
+}
+
+/* ================= 首次使用引导（可跳过，可在设置页重看） ================= */
+var OB_CUR = 0;
+var OB_STEPS = [
+  {
+    title: "欢迎使用 AetherGuard",
+    desc: "将安全可靠的本地 Steam 手机令牌，与全自动运行的 AetherSwap 倒余额引擎融为一体，无需电脑即可在手机完成全部操作。",
+    items: [
+      "<b>本地离线保护</b>：令牌密钥、登录会话均仅保存在手机本地私有目录，支持 PIN 启动锁与 AES-256-GCM 加密备份。",
+      "<b>双引擎协同</b>：同一份账号凭据直接同步进 AetherSwap，自动选品、下单、上架与令牌确认全链路打通。"
+    ],
+    ctaLabel: "",
+    ctaFn: ""
+  },
+  {
+    title: "第 1 步：绑定或导入 Steam 令牌",
+    desc: "已有令牌或准备新绑令牌都可以在底部「令牌」页右下角 ＋ 号快速接入：",
+    items: [
+      "<b>导入已有令牌</b>：支持直接导入 .maFile JSON、WinAuth XML 或粘贴 otpauth:// / shared_secret。",
+      "<b>全新账号绑定</b>：使用账号密码即可按引导向导绑定手机验证器并自动保存撤销码。",
+      "<b>云盘恢复</b>：若此前使用过坚果云 WebDAV 备份，可在「设置/安全」页一键恢复全部账号。"
+    ],
+    ctaLabel: "立即去添加令牌",
+    ctaFn: "finishOnboarding('token', true)"
+  },
+  {
+    title: "第 2 步：一键同步 Steam 与 BUFF 会话",
+    desc: "切换到「倒余额」标签页后，按以下顺序准备自动化会话：",
+    items: [
+      "<b>同步令牌</b>：点击「一键同步当前账号到 AetherSwap」，令牌密钥与确认凭证即刻就绪。",
+      "<b>双端登录</b>：分别点击「获取 Steam 会话」和「获取 BUFF 会话」完成内嵌浏览器登录。",
+      "<b>免密支付建议</b>：在 BUFF 账号安全设置内预充少量 BUFF 余额并开启免密支付，可全程自动锁单付款。"
+    ],
+    ctaLabel: "前往倒余额配置",
+    ctaFn: "finishOnboarding('aether', false)"
+  },
+  {
+    title: "第 3 步：行情 API 与 7 天交易保护策略",
+    desc: "进入「倒余额 → 完整控制台」即可用简易卡片快速开跑：",
+    items: [
+      "<b>免费官方 API</b>：在「倒余额」页点击一键引导，免费获取 SteamDT 与 CSQAQ 接口 Key，远离 Steam 429 限流。",
+      "<b>策略与交易保护</b>：自由设置目标折扣、Steam 日销量与单件预算，并支持开关「允许购买 7 天交易保护期商品」。",
+      "<b>防撤回与防误卖</b>：引擎自动拦截保护期内商品出售，并实时检测异常撤回状态。"
+    ],
+    ctaLabel: "",
+    ctaFn: ""
+  },
+  {
+    title: "第 4 步：后台挂机、云备份与诊断支持",
+    desc: "一切就绪！日常运行与安全运维小贴士：",
+    items: [
+      "<b>悬浮窗与后台运行</b>：AetherSwap 控制台右上角支持画中画悬浮监控与后台常驻，切出 App 也能照常收发货。",
+      "<b>坚果云自动备份</b>：在「设置/安全」配置坚果云 WebDAV（支持测试连接与定时加密备份），换机不丢失。",
+      "<b>反馈排障</b>：遇到任何异常可在「设置/安全」点击「导出全部错误日志」，自动脱敏敏感凭据后发送排查。"
+    ],
+    ctaLabel: "",
+    ctaFn: ""
+  }
+];
+
+function _markOnboardingDone() {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem("st_onboarding_v1_done", "1");
+  } catch(e) {}
+  if (DATA && DATA.settings) {
+    DATA.settings.onboardingDone = true;
+    persist();
+  }
+}
+
+function openOnboarding(stepIdx) {
+  OB_CUR = Math.max(0, Math.min(OB_STEPS.length - 1, stepIdx || 0));
+  renderOnboardingStep();
+  var mask = document.getElementById("onboardingMask");
+  if (mask) mask.classList.add("show");
+}
+
+function closeOnboardingMask() {
+  var mask = document.getElementById("onboardingMask");
+  if (mask) mask.classList.remove("show");
+}
+
+function skipOnboarding() {
+  _markOnboardingDone();
+  closeOnboardingMask();
+}
+
+function nextOnboarding() {
+  if (OB_CUR < OB_STEPS.length - 1) {
+    OB_CUR++;
+    renderOnboardingStep();
+  } else {
+    finishOnboarding("token", false);
+  }
+}
+
+function prevOnboarding() {
+  if (OB_CUR > 0) {
+    OB_CUR--;
+    renderOnboardingStep();
+  }
+}
+
+function finishOnboarding(goTab, openAddModal) {
+  _markOnboardingDone();
+  closeOnboardingMask();
+  if (goTab) {
+    var navBtn = document.querySelector('nav button[data-p="' + goTab + '"]');
+    switchTab(goTab, navBtn);
+  }
+  if (openAddModal && typeof openAdd === "function") {
+    setTimeout(openAdd, 120);
+  }
+}
+
+function renderOnboardingStep() {
+  var s = OB_STEPS[OB_CUR];
+  var total = OB_STEPS.length;
+  var pill = document.getElementById("obStepPill");
+  var bar = document.getElementById("obProgressBar");
+  var body = document.getElementById("obBody");
+  var acts = document.getElementById("obActions");
+  if (pill) pill.textContent = (OB_CUR + 1) + " / " + total;
+  if (bar) bar.style.width = (((OB_CUR + 1) / total) * 100) + "%";
+  if (body) {
+    var listHtml = s.items.map(function(it){ return "<li>" + it + "</li>"; }).join("");
+    body.innerHTML = '<div class="ob-title">' + esc(s.title) + '</div>'
+      + '<div class="ob-desc">' + esc(s.desc) + '</div>'
+      + '<ul class="ob-list">' + listHtml + '</ul>';
+  }
+  if (acts) {
+    var html = "";
+    if (OB_CUR > 0) {
+      html += '<button class="btn" onclick="prevOnboarding()">上一步</button>';
+    }
+    if (s.ctaLabel && s.ctaFn) {
+      html += '<button class="btn" onclick="' + s.ctaFn + '">' + esc(s.ctaLabel) + '</button>';
+    }
+    if (OB_CUR < total - 1) {
+      html += '<button class="btn primary" onclick="nextOnboarding()">下一步</button>';
+    } else {
+      html += '<button class="btn primary" onclick="finishOnboarding(\'token\', false)">开始使用</button>';
+    }
+    acts.innerHTML = html;
+  }
+}
+
+/* ================= 启动 ================= */
+loadData();
+runSelfTest();
+renderAcctSwitch();
+renderTokens();
+renderCodesPage();
+fillWebdav();
+fillSession();
+renderConfirmList();
+updateBatchBtns();
+refreshMeta();
+setInterval(tick, 250);
+tick();
+requestTimeSync();
+setTimeout(refreshMeta, 2500);
+try {
+  var _obFlag = typeof localStorage !== "undefined" ? localStorage.getItem("st_onboarding_v1_done") : "1";
+  if (_obFlag !== "1" && !(DATA && DATA.settings && DATA.settings.onboardingDone)) {
+    openOnboarding(0);
+  }
+} catch(e) {}
+document.addEventListener("visibilitychange", function(){
+  if (!document.hidden) { lastCounter = -1; tick(); refreshMeta(); requestTimeSync(); }
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,37 @@
+# Build & IDE outputs
+build-env/
+android-project/.gradle/
+android-project/build/
+android-project/app/build/
+android-project/app/.cxx/
+android-project/local.properties
+.idea/
+*.iml
+
+# Packages & Keystores
+*.apk
+*.apk_*
+*.aab
+*.keystore
+*.jks
+
+# Python cache & runtime state
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Runtime database, logs & local credentials
+*.db
+*.sqlite
+*.log
+android-project/app/src/main/python/config/*.json
+android-project/app/src/main/python/config/*.lock
+android-project/app/src/main/python/config/*.db
+android-project/app/src/main/python/config/logs/
+android-project/app/src/main/python/output_cards/
+
+# OS artifacts
+.DS_Store
+Thumbs.db

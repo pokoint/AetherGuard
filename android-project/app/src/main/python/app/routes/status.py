@@ -1,0 +1,101 @@
+"""Status, log, plan, and payment-related routes."""
+from pathlib import Path
+from fastapi import APIRouter, HTTPException, Response
+from app.payment_qr import prepare_payment_qr, payment_token
+from app.config_loader import load_app_config_validated
+from app.paths import get_config_dir
+from app.state import (
+    clear_log,
+    confirm_payment,
+    get_log,
+    get_pending_payment,
+    get_plan,
+    get_status,
+    set_pending_payment,
+)
+from config import get_buff
+from pydantic import BaseModel
+from utils.time import (
+    now_in_configured_timezone,
+    resolve_configured_timezone,
+    timestamp_in_configured_timezone,
+)
+router = APIRouter()
+class ConfirmBody(BaseModel):
+    ok: bool
+@router.get("/api/status")
+def api_status():
+    st = get_status()
+    buff_creds = get_buff()
+    st["buff_no_cookie"] = not bool((buff_creds.get("cookies") or "").strip())
+    return st
+
+@router.get("/api/log")
+def api_log(since: int = 0):
+    return {"lines": get_log(since)}
+@router.post("/api/log/clear")
+def api_log_clear():
+    clear_log()
+    return {"ok": True}
+@router.post("/api/log/export")
+def api_log_export():
+    try:
+        lines = get_log(0)
+        log_dir = Path(get_config_dir()) / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        configured_timezone, timezone_label = resolve_configured_timezone(
+            (load_app_config_validated().get("system") or {})
+        )
+        ts = now_in_configured_timezone(configured_timezone).strftime("%Y%m%d_%H%M%S")
+        fname = f"debug_{ts}.txt"
+        filename = log_dir / fname
+
+        def fmt_time(t):
+            if t is None:
+                return ""
+            return timestamp_in_configured_timezone(
+                t,
+                configured_timezone,
+            ).strftime("%Y-%m-%d %H:%M:%S")
+
+        content = "\n".join(
+            f"{fmt_time(e.get('t'))} [{e.get('level', 'info')}] {e.get('msg', '')}"
+            for e in lines
+        ) + f"\n# timezone: {timezone_label}\n"
+        filename.write_text(content, encoding="utf-8")
+        return {
+            "ok": True,
+            "path": str(filename),
+            "filename": fname,
+            "lines": len(lines),
+            "content": content,
+        }
+    except Exception as exc:
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+@router.get("/api/plan")
+def api_plan():
+    return {"plan": get_plan()}
+@router.get("/api/pending_payment")
+def api_pending_payment():
+    payment = get_pending_payment()
+    if not payment or not payment.get("pay_url"):
+        return {"pending": payment}
+    qr = prepare_payment_qr(payment)
+    return {"pending": dict(payment, qr_status=qr.status,
+                            qr_image_url=f"/api/payment_qrcode/{qr.token}" if qr.image else None)}
+
+
+@router.get("/api/payment_qrcode/{token}")
+def api_payment_qrcode(token: str):
+    payment = get_pending_payment()
+    if not payment or payment_token(payment) != token:
+        raise HTTPException(status_code=404, detail="当前付款二维码已结束或订单已切换")
+    qr = prepare_payment_qr(payment)
+    if not qr.image:
+        raise HTTPException(status_code=404, detail="付款二维码尚未就绪")
+    return Response(qr.image, media_type="image/png", headers={"Cache-Control": "no-store"})
+@router.post("/api/confirm_payment")
+def api_confirm_payment(body: ConfirmBody):
+    confirm_payment(body.ok)
+    set_pending_payment(None)
+    return {"ok": True}
