@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import threading
+import time
 import webbrowser
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Callable
+from typing import Callable, Optional
 from xml.etree import ElementTree as ET
 from uuid import uuid4
 
@@ -16,16 +17,195 @@ from app.config_schema import notification_duration_seconds
 _desktop_window = None
 _android_notifier = None
 _last_auth_notify_ts = {}
+_event_notify_lock = threading.Lock()
+_event_notify_ts: dict[str, float] = {}
+
 
 def set_android_notifier(fn) -> None:
     global _android_notifier
     _android_notifier = fn
 
 
+def reset_notify_dedupe_cache() -> None:
+    """Clear per-event cooldown cache (primarily for tests)."""
+    with _event_notify_lock:
+        _event_notify_ts.clear()
+    _last_auth_notify_ts.clear()
+
+
+def _send_pushplus_async(title: str, body: str) -> None:
+    def _worker() -> None:
+        try:
+            from app.config_loader import load_app_config_validated
+            from app.notify import send_pushplus
+            cfg = load_app_config_validated() or {}
+            token = str((cfg.get("notify") or {}).get("pushplus_token") or "").strip()
+            if token:
+                send_pushplus(token, title, body.replace("\n", "<br>"))
+        except Exception:
+            pass
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
+def notify_event(
+    title: str,
+    body: str,
+    *,
+    url: str = "",
+    dedupe_key: str = "",
+    min_interval: float = 0.0,
+    pushplus: bool = False,
+) -> bool:
+    """Dispatch a high-priority Android popup notification (and optional PushPlus)."""
+    if dedupe_key and min_interval > 0:
+        now = time.monotonic()
+        with _event_notify_lock:
+            last = _event_notify_ts.get(dedupe_key)
+            if last is not None and (now - last) < float(min_interval):
+                return False
+            _event_notify_ts[dedupe_key] = now
+
+    delivered = False
+    if _android_notifier is not None:
+        try:
+            _android_notifier(str(title or ""), str(body or ""), str(url or ""))
+            delivered = True
+        except Exception:
+            pass
+    if pushplus:
+        _send_pushplus_async(str(title or ""), str(body or ""))
+    return delivered
+
+
+def _format_item_preview(item_names: Optional[list[str]], count: int) -> str:
+    cleaned = [str(n).strip() for n in (item_names or []) if str(n or "").strip()]
+    if not cleaned:
+        return f"{count} 件饰品"
+    if len(cleaned) == 1 and count <= 1:
+        return cleaned[0]
+    head = "、".join(cleaned[:2])
+    if count > 2 or len(cleaned) > 2:
+        return f"{head} 等共 {max(count, len(cleaned))} 件"
+    return f"{head}（共 {max(count, len(cleaned))} 件）"
+
+
+def notify_task_finished(
+    summary: str,
+    *,
+    is_error: bool = False,
+    url: str = "aetherguard://console",
+    dedupe_key: str = "",
+) -> bool:
+    title = "AetherSwap · 任务异常暂停" if is_error else "AetherSwap · 任务已完成"
+    return notify_event(
+        title,
+        summary or ("任务因异常已暂停，请返回控制台查看详情" if is_error else "本轮任务已执行完成"),
+        url=url,
+        dedupe_key=dedupe_key,
+        min_interval=30.0 if dedupe_key else 0.0,
+        pushplus=True,
+    )
+
+
+def notify_trade_received(
+    count: int,
+    item_names: Optional[list[str]] = None,
+    *,
+    source: str = "auto",
+) -> bool:
+    n = max(1, int(count or 0))
+    preview = _format_item_preview(item_names, n)
+    title = "AetherSwap · 报价已自动确认收货" if source == "auto" else "AetherSwap · 收货状态已同步"
+    body = f"已核对并收取 {preview}，请留意 7 天交易保护与自动上架状态"
+    return notify_event(title, body, url="aetherguard://console", pushplus=True)
+
+
+def notify_item_sold(count: int, item_names: Optional[list[str]] = None) -> bool:
+    n = max(1, int(count or 0))
+    preview = _format_item_preview(item_names, n)
+    return notify_event(
+        "AetherSwap · Steam 市场已售出",
+        f"确认售出 {preview}，已更新收益统计并检查后续补挂",
+        url="aetherguard://console",
+        pushplus=True,
+    )
+
+
+def notify_steam_confirmations(
+    confs: Optional[list[dict]] = None,
+    *,
+    auto_confirmed: int = 0,
+    error: str = "",
+) -> bool:
+    if error:
+        return notify_event(
+            "AetherGuard · 令牌自动确认失败",
+            f"{error}，请点击前往令牌确认页手动处理",
+            url="aetherguard://confirm",
+            dedupe_key="conf_auto_err",
+            min_interval=120.0,
+            pushplus=True,
+        )
+    if auto_confirmed > 0:
+        return notify_event(
+            "AetherGuard · 令牌已自动确认",
+            f"已自动完成 {int(auto_confirmed)} 项 Steam 市场挂单确认",
+            url="aetherguard://console",
+        )
+    items = list(confs or [])
+    if not items:
+        return False
+    snippets = []
+    for c in items[:2]:
+        if isinstance(c, dict):
+            txt = str(c.get("headline") or c.get("type_name") or "").strip()
+            summ = c.get("summary")
+            if not txt and isinstance(summ, list) and summ:
+                txt = str(summ[0]).strip()
+            if txt:
+                snippets.append(txt)
+    detail = "；".join(snippets)
+    if len(items) > 2:
+        detail = f"{detail} 等 {len(items)} 项" if detail else f"共 {len(items)} 项待确认"
+    body = f"收到 {len(items)} 项 Steam 令牌待确认" + (f"（{detail}）" if detail else "") + "，点击前往处理"
+    return notify_event(
+        "AetherGuard · 收到新的 Steam 令牌确认",
+        body,
+        url="aetherguard://confirm",
+        pushplus=True,
+    )
+
+
+def notify_protection_ended(item_names: Optional[list[str]] = None, *, dedupe_key: str = "") -> bool:
+    names = [str(n).strip() for n in (item_names or []) if str(n or "").strip()]
+    count = max(1, len(names))
+    preview = _format_item_preview(names, count)
+    return notify_event(
+        "AetherSwap · 7 天保护期已结束",
+        f"{preview} 的 Steam 7 天交易保护倒计时已结束，现在可以自由交易或上架出售",
+        url="aetherguard://console",
+        dedupe_key=dedupe_key,
+        min_interval=3600.0 if dedupe_key else 0.0,
+        pushplus=True,
+    )
+
+
+def notify_trade_reversed(item_name: str, reason: str = "", *, dedupe_key: str = "") -> bool:
+    name = (item_name or "未知饰品").strip()
+    why = (reason or "保护期内库存消失").strip()
+    return notify_event(
+        "⚠️ AetherSwap · 对方已撤销交易",
+        f"{name} 疑似被对方撤回交易（{why}），系统已自动标记为撤回并移出成本统计",
+        url="aetherguard://console",
+        dedupe_key=dedupe_key,
+        min_interval=3600.0 if dedupe_key else 0.0,
+        pushplus=True,
+    )
+
+
 def notify_auth_expired(platform: str, message: str = "") -> None:
     """Rate-limited native notification when Steam or BUFF cookies expire."""
-    import time
-    global _last_auth_notify_ts
     key = (platform or "auth").lower()
     now = time.monotonic()
     if now - _last_auth_notify_ts.get(key, 0.0) < 90.0:

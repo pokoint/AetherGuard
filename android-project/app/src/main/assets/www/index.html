@@ -316,6 +316,18 @@
   </div>
 
   <div class="sect">
+    <h3>系统通知与关键提醒</h3>
+    <div class="status" id="notifPermBadge" style="margin-top:0">正在检测系统通知权限…</div>
+    <div class="btnrow">
+      <button class="btn primary" onclick="requestNotifPerm()">授权 / 通知设置</button>
+      <button class="btn" onclick="testSystemNotify()">发送测试通知</button>
+    </div>
+    <div class="muted" style="margin-top:6px">
+      开启后将在后台自动弹出重要事件通知：<b>任务完成/异常暂停、报价自动收货、Steam 令牌待确认（点击直达确认页）、7 天交易保护到期、对方撤销交易、Cookie 失效及待支付提醒</b>。
+    </div>
+  </div>
+
+  <div class="sect">
     <h3>错误诊断与日志导出</h3>
     <div class="btnrow">
       <button class="btn primary" onclick="exportErrorLogs()">导出全部错误日志</button>
@@ -335,7 +347,7 @@
     <div class="btnrow">
       <button class="btn" onclick="openOnboarding(0)">重新查看使用引导（5 步上手）</button>
     </div>
-    <div class="muted" style="margin-top:6px">当前为首个公开测试版 <b>v1.0.0-beta.1</b>，随时可重新打开新手引导。</div>
+    <div class="muted" style="margin-top:6px">当前版本 <b>v1.0.0 正式版</b>，随时可重新打开新手引导。</div>
   </div>
 </div>
 
@@ -1602,6 +1614,38 @@ function refreshMeta(){
     var cfs = document.getElementById("chkFlagSecure");
     if (cfs) cfs.checked = !!al.flagSecure;
   } catch(e){}
+  refreshNotifPermStatus();
+}
+function refreshNotifPermStatus(){
+  var badge = document.getElementById("notifPermBadge");
+  if (!badge) return;
+  try {
+    var ok = typeof Native !== "undefined" && Native.hasNotificationPermission ? !!Native.hasNotificationPermission() : true;
+    badge.className = "status " + (ok ? "ok" : "err");
+    badge.textContent = ok
+      ? "通知权限：✅ 已开启 · 可接收顶部弹窗提醒"
+      : "通知权限：❌ 未开启 · Android 13+ 需授权后才能弹出提醒";
+  } catch(e){}
+}
+function requestNotifPerm(){
+  try {
+    if (typeof Native !== "undefined" && Native.requestNotificationPermission) {
+      Native.requestNotificationPermission();
+      setTimeout(refreshNotifPermStatus, 800);
+    }
+  } catch(e){ Native.toast("无法打开通知设置: " + e); }
+}
+function testSystemNotify(){
+  try {
+    if (typeof Native !== "undefined" && Native.hasNotificationPermission && !Native.hasNotificationPermission()) {
+      Native.toast("请先点击「授权 / 通知设置」开启通知权限");
+      if (Native.requestNotificationPermission) Native.requestNotificationPermission();
+      return;
+    }
+    if (typeof Native !== "undefined" && Native.sendTestNotification) {
+      Native.sendTestNotification();
+    }
+  } catch(e){ Native.toast("发送测试通知失败: " + e); }
 }
 function exportLocalBackup(){
   var st = document.getElementById("localBackupStatus");
@@ -2108,6 +2152,18 @@ window.NativeCallback.onResumeCheck = function(){
   fillSession();
   requestTimeSync();
   refreshAetherOverview();
+  refreshNotifPermStatus();
+};
+window.NativeCallback.onNotifPermissionChanged = function(){
+  refreshNotifPermStatus();
+};
+window.NativeCallback.onOpenTab = function(tab){
+  if (!tab) return;
+  var btn = document.querySelector('nav button[data-p="' + tab + '"]');
+  if (typeof switchTab === "function") switchTab(tab, btn);
+  if (tab === "confirm" && typeof loadConfirmations === "function") {
+    setTimeout(function(){ try { loadConfirmations(); } catch(e){} }, 150);
+  }
 };
 window.NativeCallback.onFilePicked = function(purpose, name, content){
   if (purpose === "importAccount") {

@@ -675,10 +675,14 @@ def _auto_confirm_listings(ctx: PipelineContext, cfg: dict, steam_id: str, cooki
         steam_id=str(steam_id),
         cookies=str(cookies),
     )
+    from app.desktop_notify import notify_steam_confirmations
     if okc:
         ctx.log(f"[确认] 已自动确认 {n} 项", "info", category="steam")
+        if n > 0:
+            notify_steam_confirmations([], auto_confirmed=n)
     else:
         ctx.log(f"[确认] 自动确认失败: {errc}", "warn", category="steam")
+        notify_steam_confirmations([], error=str(errc or "自动确认失败"))
 
 
 # ---------------------------------------------------------------------------
@@ -804,6 +808,8 @@ def _run_sell_phase_impl(cfg: dict, state, flow_id: str, items: Optional[list] =
 
     if listed:
         ctx.log(f"[出售] 本轮回共上架 {listed} 件，等待下一轮", "info", category="steam")
+        from app.desktop_notify import notify_task_finished
+        notify_task_finished(f"自动上架完成，本轮已提交上架 {listed} 件饰品至 Steam 市场")
         _auto_confirm_listings(ctx, cfg, cred_steam.get("steam_id", ""), cred_steam.get("cookies", ""))
 
 

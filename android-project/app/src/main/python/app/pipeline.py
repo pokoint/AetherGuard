@@ -657,6 +657,8 @@ def _run_pipeline(config: dict) -> None:
             )
             ctx.log(f"{detail}；已停止全部后续购买请求", "error", category="buff")
             ctx.set_status("error", "BUFF_WRITE_RESULT_UNKNOWN")
+            from app.desktop_notify import notify_task_finished
+            notify_task_finished(detail, is_error=True, dedupe_key="pipe_err:BUFF_WRITE_RESULT_UNKNOWN")
             return
         except PurchaseOrderCreatedPending as e:
             detail = str(e) or "Buff 订单已创建但尚未完成"
@@ -677,6 +679,8 @@ def _run_pipeline(config: dict) -> None:
             )
             ctx.log(f"{detail}；已停止全部后续购买请求", "error", category="buff")
             ctx.set_status("error", "BUFF_ORDER_CREATED_PENDING")
+            from app.desktop_notify import notify_task_finished
+            notify_task_finished(detail, is_error=True, dedupe_key="pipe_err:BUFF_ORDER_CREATED_PENDING")
             return
         except PurchaseCoolingDown as e:
             update_checkout(
@@ -686,11 +690,15 @@ def _run_pipeline(config: dict) -> None:
             )
             ctx.log(str(e) or "Buff 处于冷却状态", "error", category="buff")
             ctx.set_status("error", "BUFF_COOLING_DOWN")
+            from app.desktop_notify import notify_task_finished
+            notify_task_finished(str(e) or "Buff 处于冷却状态", is_error=True, dedupe_key="pipe_err:BUFF_COOLING_DOWN")
             return
         except BuffAuthExpired:
             ctx.state.set_buff_auth_expired(True)
             ctx.log("Buff 登录已过期，请在界面重新登录", "error", category="buff")
             ctx.set_status("error", "BUFF_AUTH_EXPIRED")
+            from app.desktop_notify import notify_auth_expired
+            notify_auth_expired("buff", "BUFF 登录已过期，请点击返回控制台重新登录")
             return
         except BuffRateLimited as e:
             wait_sec = max(15, min(300, int(math.ceil(getattr(e, "retry_after", 60) or 60))))
@@ -718,6 +726,8 @@ def _run_pipeline(config: dict) -> None:
             ctx.state.set_buff_verification_required(True, reason)
             ctx.log(f"Buff 需要刷新页面状态或完成人机验证: {reason}", "error", category="buff")
             ctx.set_status("error", "BUFF_VERIFICATION_REQUIRED")
+            from app.desktop_notify import notify_task_finished
+            notify_task_finished(reason, is_error=True, dedupe_key="pipe_err:BUFF_VERIFICATION_REQUIRED")
             return
         except BuffRequestBlocked as e:
             # Future request-policy block types must fail closed instead of
@@ -725,6 +735,8 @@ def _run_pipeline(config: dict) -> None:
             reason = str(e) or "Buff 请求策略已阻止继续访问"
             ctx.log(reason, "error", category="buff")
             ctx.set_status("error", "BUFF_REQUEST_BLOCKED")
+            from app.desktop_notify import notify_task_finished
+            notify_task_finished(reason, is_error=True, dedupe_key="pipe_err:BUFF_REQUEST_BLOCKED")
             return
 
         if acc >= target:
@@ -736,6 +748,8 @@ def _run_pipeline(config: dict) -> None:
     ctx.set_status("running", "STEAM_COOLDOWN")
     ctx.log("买入阶段完成", "info")
     ctx.log(f"本次共成功购买 {total_bought} 单。Steam 交易冷却。", "info")
+    from app.desktop_notify import notify_task_finished
+    notify_task_finished(f"采购任务完成，本次成功购买 {total_bought} 单，累计投入 ¥{acc:.2f}（目标 ¥{target:.2f}）")
     ctx.set_status("idle", "")
 
 

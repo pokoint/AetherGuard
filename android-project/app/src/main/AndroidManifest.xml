@@ -20,6 +20,7 @@
             android:name=".MainActivity"
             android:label="AetherGuard"
             android:exported="true"
+            android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

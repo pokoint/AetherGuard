@@ -45,11 +45,13 @@ public class AetherService extends Service {
     public static final int PORT = 28472;
 
     private static final String CH_SERVICE = "aether_service";
-    private static final String CH_ALERT = "aether_alert";
+    private static final String CH_ALERT = "aether_alert_v2";
     private static final String PREFS_BUFF = "buff_web_session";
     private static final String PREFS_STEAM = "steam_web_session";
     private static final String ASSET_VER_PREF = "aether_static_ver";
-    private static final int STATIC_VERSION = 10;
+    private static final int STATIC_VERSION = 11;
+    private static final java.util.concurrent.atomic.AtomicInteger ALERT_NOTIF_SEQ =
+            new java.util.concurrent.atomic.AtomicInteger(4000);
 
     private static final Object PY_LOCK = new Object();
     private static final Object DIAG_LOCK = new Object();
@@ -578,36 +580,83 @@ public class AetherService extends Service {
             NotificationChannel ch = new NotificationChannel(CH_SERVICE, "AetherSwap 后台引擎", NotificationManager.IMPORTANCE_LOW);
             nm.createNotificationChannel(ch);
         }
+        try {
+            if (nm.getNotificationChannel("aether_alert") != null) {
+                nm.deleteNotificationChannel("aether_alert");
+            }
+        } catch (Throwable ignored) {}
         if (nm.getNotificationChannel(CH_ALERT) == null) {
-            NotificationChannel ch2 = new NotificationChannel(CH_ALERT, "AetherSwap 支付与成交提醒", NotificationManager.IMPORTANCE_HIGH);
+            NotificationChannel ch2 = new NotificationChannel(CH_ALERT, "AetherGuard 关键交易与令牌提醒", NotificationManager.IMPORTANCE_HIGH);
+            ch2.setDescription("任务完成、报价收货、Steam 令牌确认、7 天保护到期与交易撤回弹窗提醒");
+            ch2.enableVibration(true);
+            ch2.enableLights(true);
+            ch2.setShowBadge(true);
+            ch2.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             nm.createNotificationChannel(ch2);
         }
+    }
+
+    public static void postSystemAlert(Context c, String title, String body, String targetUrl) {
+        if (c == null) return;
+        postAlertNotification(c.getApplicationContext(), title, body, targetUrl);
     }
 
     private static void postAlertNotification(Context c, String title, String body, String payUrl) {
         try {
             ensureChannels(c);
+            String u = payUrl == null ? "" : payUrl.trim();
             Intent target;
-            if (payUrl != null && !payUrl.trim().isEmpty()) {
-                target = new Intent(Intent.ACTION_VIEW, Uri.parse(payUrl.trim()));
+            if ("aetherguard://confirm".equalsIgnoreCase(u)) {
+                target = new Intent(c, MainActivity.class);
+                target.putExtra("openTab", "confirm");
+                target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            } else if (u.startsWith("http://") || u.startsWith("https://")) {
+                target = new Intent(Intent.ACTION_VIEW, Uri.parse(u));
+                target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             } else {
                 target = new Intent(c, AetherConsoleActivity.class);
+                target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            }
+            int notifId = ALERT_NOTIF_SEQ.incrementAndGet();
+            if (notifId > 900000) {
+                ALERT_NOTIF_SEQ.set(4000);
+                notifId = ALERT_NOTIF_SEQ.incrementAndGet();
             }
             int flags = PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
-            PendingIntent pi = PendingIntent.getActivity(c, 3002, target, flags);
+            PendingIntent pi = PendingIntent.getActivity(c, notifId, target, flags);
+
+            String safeTitle = (title == null || title.trim().isEmpty()) ? "AetherGuard 提醒" : title.trim();
+            String safeBody = body == null ? "" : body.trim();
 
             Notification.Builder b = Build.VERSION.SDK_INT >= 26
                     ? new Notification.Builder(c, CH_ALERT)
                     : new Notification.Builder(c);
             b.setSmallIcon(R.mipmap.ic_launcher)
-                    .setContentTitle(title)
-                    .setContentText(body)
+                    .setContentTitle(safeTitle)
+                    .setContentText(safeBody)
+                    .setStyle(new Notification.BigTextStyle().bigText(safeBody))
                     .setContentIntent(pi)
-                    .setAutoCancel(true);
+                    .setAutoCancel(true)
+                    .setWhen(System.currentTimeMillis())
+                    .setShowWhen(true)
+                    .setVisibility(Notification.VISIBILITY_PUBLIC);
+            if (Build.VERSION.SDK_INT >= 21) {
+                b.setCategory(Notification.CATEGORY_MESSAGE);
+            }
+            if (Build.VERSION.SDK_INT < 26) {
+                b.setPriority(Notification.PRIORITY_HIGH);
+                b.setDefaults(Notification.DEFAULT_ALL);
+            }
             NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) nm.notify((int) (System.currentTimeMillis() & 0x7fff), b.build());
-        } catch (Exception ignored) {}
+            if (nm != null) {
+                nm.notify(notifId, b.build());
+            }
+        } catch (Throwable e) {
+            AppLogger.log(c, "WARN", "Notify", "发送系统通知失败: " + e.getMessage());
+        }
     }
 
     @Override

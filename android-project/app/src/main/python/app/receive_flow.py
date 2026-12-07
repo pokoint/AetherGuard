@@ -641,6 +641,7 @@ def try_receive_once(
         bill_items = _offer_bill_items(orders, str(steam_cred.get("steam_id") or ""))
     pending_tasks = sorted(pending_tasks, key=lambda t: (t.get("created_at") or 0, t.get("tradeofferid") or ""))
     received = 0
+    received_names: List[str] = []
     def _do_update(db_id: int, positional_idx: int, data: dict) -> bool:
         """Update a purchase record, preferring _db_id-based O(1) update."""
         if update_purchase_by_id and db_id:
@@ -820,6 +821,12 @@ def try_receive_once(
                 )
                 if updated:
                     received += 1
+                    item_label = (purchase_rec.get("name") or mhn or "").strip()
+                    if item_label:
+                        received_names.append(item_label)
                 already_used.add(our_assetid)
         jittered_sleep(1)
+    if received > 0:
+        from app.desktop_notify import notify_trade_received
+        notify_trade_received(received, received_names, source="auto")
     return received

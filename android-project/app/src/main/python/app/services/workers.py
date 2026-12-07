@@ -396,6 +396,7 @@ def listing_check_worker() -> None:
             ok2, sold_map, _ = fetch_my_history_sold(cookies, debug_fn=debug_fn)
             seen_aids = set()
             sold_updates = 0
+            sold_names: list = []
             for _i, p in not_in_active:
                 aid = str(p.get("assetid") or "")
                 if not aid or aid in seen_aids:
@@ -408,6 +409,7 @@ def listing_check_worker() -> None:
                         sold_at = time.time()
                         update_purchase_by_id(db_id, {"sale_price": sale_price_rounded, "sold_at": sold_at, "listing": False, "listing_status": None})
                         sold_updates += 1
+                        sold_names.append(str(p.get("name") or aid))
                     else:
                         update_purchase_by_id(db_id, {"listing": False, "listing_status": "error"})
                 else:
@@ -419,11 +421,14 @@ def listing_check_worker() -> None:
                             update_purchase(idx, {"sale_price": sale_price_rounded, "sold_at": sold_at, "listing": False, "listing_status": None})
                         if matched:
                             sold_updates += 1
+                            sold_names.append(str(p.get("name") or aid))
                     else:
                         for idx in matched:
                             update_purchase(idx, {"listing": False, "listing_status": "error"})
             if sold_updates > 0:
                 log(f"[listing_check] 确认售出 {sold_updates} 件，刷新库存并触发自动补挂", "info", category="steam")
+                from app.desktop_notify import notify_item_sold
+                notify_item_sold(sold_updates, sold_names)
                 ok_inv, inv_items, inv_err = scan_cs2_inventory()
                 if ok_inv:
                     set_inventory(inv_items)
@@ -634,3 +639,147 @@ def session_keepalive_worker() -> None:
         except Exception as e:
             log(f"keepalive: worker 异常 {e}, 15 分钟后重试", "error", category="keepalive")
             time.sleep(900)
+
+
+def _check_steam_confirmations_once(seen_ids: set) -> int:
+    """Poll Steam Guard confirmations and notify on newly arrived items."""
+    from app.steam_confirm import SteamConfirmer
+    from app.desktop_notify import notify_steam_confirmations
+
+    cfg = load_app_config_validated() or {}
+    sc_cfg = cfg.get("steam_confirm") or {}
+    identity_secret = str(sc_cfg.get("identity_secret") or "").strip()
+    device_id = str(sc_cfg.get("device_id") or "").strip()
+    cred = get_steam_credentials() or {}
+    steam_id = str(cred.get("steam_id") or "").strip()
+    cookies = str(cred.get("cookies") or "").strip()
+    if not (identity_secret and device_id and steam_id and "steamLoginSecure=" in cookies):
+        return 0
+
+    ok, confs, _err = SteamConfirmer(identity_secret, device_id, steam_id, cookies).get_confirmations()
+    if not ok:
+        return 0
+    current_ids = set()
+    new_confs = []
+    for c in confs or []:
+        if not isinstance(c, dict):
+            continue
+        cid = str(c.get("id") or "").strip()
+        if not cid:
+            continue
+        current_ids.add(cid)
+        if cid not in seen_ids:
+            new_confs.append(c)
+
+    seen_ids.intersection_update(current_ids)
+    for c in new_confs:
+        cid = str(c.get("id") or "").strip()
+        if cid:
+            seen_ids.add(cid)
+
+    if new_confs:
+        log(f"[令牌监控] 检测到 {len(new_confs)} 条新的 Steam 令牌待确认", "info", category="steam")
+        notify_steam_confirmations(new_confs)
+    return len(new_confs)
+
+
+def _check_protection_expiry_once(notified_keys: set, now: Optional[float] = None) -> int:
+    """Detect purchases whose 7-day trade protection countdown just finished."""
+    from app.desktop_notify import notify_protection_ended
+
+    cur_now = float(now if now is not None else time.time())
+    purchases = get_purchases() or []
+    unlocked_names = []
+    unlocked_keys = []
+    for row in purchases:
+        if not isinstance(row, dict) or row.get("reversed"):
+            continue
+        if row.get("sale_price") is not None and float(row.get("sale_price") or 0) > 0:
+            continue
+        if not row.get("trade_protected"):
+            continue
+        pu = row.get("protection_until")
+        if pu is None:
+            continue
+        try:
+            pu_ts = float(pu)
+        except (TypeError, ValueError):
+            continue
+        if pu_ts <= 0 or pu_ts > cur_now:
+            continue
+        db_id = row.get("_db_id")
+        key = str(db_id or row.get("assetid") or "")
+        if not key or key in notified_keys:
+            continue
+        notified_keys.add(key)
+        unlocked_keys.append(key)
+        unlocked_names.append(str(row.get("name") or row.get("assetid") or "饰品"))
+        if db_id and cur_now >= pu_ts + 60.0:
+            update_purchase_by_id(db_id, {"trade_protected": False})
+
+    if unlocked_names:
+        log(
+            f"[交易保护] {len(unlocked_names)} 件饰品 7 天交易保护倒计时已结束，现可交易/出售",
+            "info",
+            category="steam",
+        )
+        notify_protection_ended(
+            unlocked_names,
+            dedupe_key=f"prot_exp:{','.join(unlocked_keys[:6])}",
+        )
+    return len(unlocked_names)
+
+
+def alert_watch_worker() -> None:
+    """Background monitor for Steam Guard confirmations, protection expiry, and reversals."""
+    from app.receipt_sync import sync_trade_protection_and_reversals
+    from app.steam_listings import fetch_my_listings
+
+    seen_conf_ids: set = set()
+    notified_prot_keys: set = set()
+    last_inv_sync_at = 0.0
+    time.sleep(15)
+    while True:
+        try:
+            _check_protection_expiry_once(notified_prot_keys)
+            if is_steam_background_allowed():
+                _check_steam_confirmations_once(seen_conf_ids)
+
+                now = time.time()
+                if (now - last_inv_sync_at) >= 900.0:
+                    last_inv_sync_at = now
+                    purchases = get_purchases() or []
+                    needs_watch = any(
+                        isinstance(p, dict)
+                        and not p.get("reversed")
+                        and not (p.get("sale_price") is not None and float(p.get("sale_price") or 0) > 0)
+                        and p.get("assetid")
+                        and (
+                            p.get("trade_protected")
+                            or (p.get("at") and (now - float(p["at"])) <= 8 * 86400)
+                        )
+                        for p in purchases
+                    )
+                    if needs_watch:
+                        ok_inv, inv_items, _inv_err = scan_cs2_inventory()
+                        if ok_inv:
+                            set_inventory(inv_items)
+                            cookies = str((get_steam_credentials() or {}).get("cookies") or "")
+                            active_ids = set()
+                            if cookies:
+                                ok_l, a_ids, _e_l, _m_l = fetch_my_listings(cookies)
+                                if ok_l:
+                                    active_ids = a_ids or set()
+                            cfg = load_app_config_validated() or {}
+                            game = (cfg.get("buff") or {}).get("game", "csgo")
+                            sync_trade_protection_and_reversals(
+                                get_purchases,
+                                update_purchase_by_id,
+                                inv_items,
+                                active_listing_ids=active_ids,
+                                game=game,
+                                log_fn=lambda msg, lvl: log(msg, lvl, category="steam"),
+                            )
+        except Exception as e:
+            log(f"alert_watch_worker 异常 {type(e).__name__}: {e}", "debug", category="steam")
+        time.sleep(60)

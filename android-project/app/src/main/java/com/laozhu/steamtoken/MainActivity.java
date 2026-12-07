@@ -2,18 +2,22 @@ package com.laozhu.steamtoken;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.NotificationManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -26,6 +30,7 @@ import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -54,6 +59,7 @@ public class MainActivity extends Activity {
 
     private static final int REQ_PICK_FILE = 2001;
     private static final int REQ_SAVE_DIAG = 2002;
+    private static final int REQ_POST_NOTIFICATIONS = 2003;
     private static final int MAX_PICK_BYTES = 5 * 1024 * 1024;
 
     WebView webView;
@@ -69,6 +75,8 @@ public class MainActivity extends Activity {
     private String pendingPickPurpose = "";
     private volatile String pendingSaveDiagContent = null;
     private volatile String pendingSaveDiagFilename = null;
+    private volatile String pendingOpenTab = null;
+    private volatile boolean pageLoaded = false;
 
     private int backSeq = 0;
     private Runnable pendingBackRunnable;
@@ -118,6 +126,14 @@ public class MainActivity extends Activity {
             }
         });
 
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                pageLoaded = true;
+                dispatchPendingOpenTab();
+            }
+        });
+
         webView.addJavascriptInterface(new Bridge(), "Native");
         rootContainer.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -128,8 +144,10 @@ public class MainActivity extends Activity {
         setContentView(rootContainer);
 
         lastSeenDataVersion = Store.getDataVersion();
+        extractOpenTab(getIntent());
         updateLockStateOnStart();
         webView.loadUrl("file:///android_asset/www/index.html");
+        requestNotificationPermissionIfNeeded(false);
 
         // 启动时检查自动备份
         long last = Store.prefs(this).getLong("lastBackupTime", 0L);
@@ -227,6 +245,92 @@ public class MainActivity extends Activity {
         if (lockErrView != null) lockErrView.setText("");
         if (webView != null) webView.setVisibility(View.INVISIBLE);
         lockOverlay.setVisibility(View.VISIBLE);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        extractOpenTab(intent);
+        dispatchPendingOpenTab();
+    }
+
+    private void extractOpenTab(Intent intent) {
+        if (intent == null) return;
+        String tab = intent.getStringExtra("openTab");
+        if (tab != null && !tab.trim().isEmpty()) {
+            pendingOpenTab = tab.trim();
+        }
+    }
+
+    private void dispatchPendingOpenTab() {
+        final String tab = pendingOpenTab;
+        if (tab == null || !pageLoaded) return;
+        pendingOpenTab = null;
+        evalJs("window.NativeCallback && window.NativeCallback.onOpenTab && window.NativeCallback.onOpenTab("
+                + JSONObject.quote(tab) + ")");
+    }
+
+    private boolean isNotificationPermissionGranted() {
+        if (Build.VERSION.SDK_INT >= 24) {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null && !nm.areNotificationsEnabled()) {
+                return false;
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            return checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                    == PackageManager.PERMISSION_GRANTED;
+        }
+        return true;
+    }
+
+    private void requestNotificationPermissionIfNeeded(boolean forceOpenSettingsIfDenied) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                    != PackageManager.PERMISSION_GRANTED) {
+                boolean asked = Store.prefs(this).getBoolean("notif_perm_requested", false);
+                if (!asked || forceOpenSettingsIfDenied) {
+                    Store.prefs(this).edit().putBoolean("notif_perm_requested", true).apply();
+                    requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},
+                            REQ_POST_NOTIFICATIONS);
+                }
+                return;
+            }
+        }
+        if (forceOpenSettingsIfDenied && !isNotificationPermissionGranted()) {
+            openAppNotificationSettings();
+        }
+    }
+
+    private void openAppNotificationSettings() {
+        try {
+            Intent intent;
+            if (Build.VERSION.SDK_INT >= 26) {
+                intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+            } else {
+                intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + getPackageName()));
+            }
+            startActivity(intent);
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + getPackageName())));
+            } catch (Exception ignored) {}
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_POST_NOTIFICATIONS) {
+            boolean granted = grantResults != null && grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            evalJs("window.NativeCallback && window.NativeCallback.onNotifPermissionChanged && window.NativeCallback.onNotifPermissionChanged("
+                    + (granted ? "true" : "false") + ")");
+        }
     }
 
     @Override
@@ -1064,6 +1168,47 @@ public class MainActivity extends Activity {
                     });
                 }
             }).start();
+        }
+
+        @JavascriptInterface
+        public boolean hasNotificationPermission() {
+            return isNotificationPermissionGranted();
+        }
+
+        @JavascriptInterface
+        public void requestNotificationPermission() {
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    requestNotificationPermissionIfNeeded(true);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void openNotificationSettings() {
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    openAppNotificationSettings();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void sendTestNotification() {
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    AetherService.postSystemAlert(
+                            MainActivity.this,
+                            "AetherGuard · 通知测试成功",
+                            "系统弹窗通知已就绪！任务完成、报价收货、Steam 令牌确认、7 天保护到期及交易撤回都会第一时间弹窗提醒。",
+                            "aetherguard://console"
+                    );
+                    toastUi("已发送测试通知，请查看顶部通知栏");
+                }
+            });
         }
     }
 }

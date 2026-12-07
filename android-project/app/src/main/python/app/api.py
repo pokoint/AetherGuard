@@ -13,6 +13,7 @@ from app.database import init_db, migrate_from_json
 init_db()
 migrate_from_json()
 from app.services.workers import (
+    alert_watch_worker,
     exchange_rate_worker,
     holdings_report_worker,
     listing_check_worker,
@@ -41,6 +42,7 @@ def _start_background_workers() -> None:
         exchange_rate_worker,
         holdings_report_worker,
         session_keepalive_worker,
+        alert_watch_worker,
     ):
         q.submit(fn, name=fn.__name__, max_retries=3, retry_base_delay=5.0)
 @asynccontextmanager

@@ -113,6 +113,7 @@ def sync_received_purchases(
                     # Steam inventory visibility is only optional enrichment.
                     pass
             updated = linked = 0
+            synced_names: list[str] = []
             # Received assets get new Steam IDs. An immutable full wear value
             # plus name/class can recover the relationship only when both
             # sides are unique. Identical copies must remain unresolved.
@@ -181,8 +182,13 @@ def sync_received_purchases(
                 if patch and update_purchase_by_id(current["_db_id"], patch):
                     updated += 1
                     linked += int("assetid" in patch)
+                    if current.get("pending_receipt") or ("assetid" in patch):
+                        synced_names.append(str(current.get("name") or current.get("assetid") or "饰品"))
             if updated and log_fn:
                 log_fn(f"[收货同步] 已核对并更新 {updated} 条记录，精确匹配库存 ID {linked} 条；未匹配的库存 ID 保留为空", "info")
+            if synced_names:
+                from app.desktop_notify import notify_trade_received
+                notify_trade_received(len(synced_names), synced_names, source="sync")
             return updated
 
 
@@ -212,6 +218,7 @@ def sync_trade_protection_and_reversals(
     # 查找尚未售出、未撤回、已绑定 assetid 的记录
     missing_rows = []
     protection_updated = 0
+    unlocked_items: list[tuple] = []
     for row in purchases:
         db_id = row.get("_db_id")
         if not db_id or row.get("reversed"):
@@ -225,15 +232,23 @@ def sync_trade_protection_and_reversals(
         if inv_it is not None:
             inv_tp = bool(inv_it.get("trade_protected")) or str(inv_it.get("contextid") or "") == "16"
             inv_pu = inv_it.get("protection_until") or inv_it.get("cooldown_at")
+            was_tp = bool(row.get("trade_protected"))
             patch = {}
-            if bool(row.get("trade_protected")) != inv_tp:
+            if was_tp != inv_tp:
                 patch["trade_protected"] = inv_tp
             if inv_pu is not None and row.get("protection_until") != float(inv_pu):
                 patch["protection_until"] = float(inv_pu)
             if patch and update_purchase_by_id(db_id, patch):
                 protection_updated += 1
+                if was_tp and not inv_tp:
+                    unlocked_items.append((db_id, str(row.get("name") or aid)))
         elif aid not in listed_ids and not row.get("listing"):
             missing_rows.append(row)
+
+    if unlocked_items:
+        from app.desktop_notify import notify_protection_ended
+        dkey = f"prot_sync:{','.join(str(x[0]) for x in unlocked_items[:6])}"
+        notify_protection_ended([x[1] for x in unlocked_items], dedupe_key=dkey)
 
     reversed_count = 0
     if missing_rows:
@@ -272,12 +287,18 @@ def sync_trade_protection_and_reversals(
                 }
                 if update_purchase_by_id(db_id, patch):
                     reversed_count += 1
+                    reason = f"BUFF订单={state or prog}" if is_buff_cancelled else "7天保护期内库存消失"
                     if log_fn:
-                        reason = f"BUFF订单={state or prog}" if is_buff_cancelled else "7天保护期内库存消失"
                         log_fn(
                             f"[交易保护] 检测到疑似交易撤回: {row.get('name')} assetid={row.get('assetid')} ({reason})",
                             "warn",
                         )
+                    from app.desktop_notify import notify_trade_reversed
+                    notify_trade_reversed(
+                        str(row.get("name") or row.get("assetid") or "未知饰品"),
+                        reason,
+                        dedupe_key=f"rev:{db_id}",
+                    )
 
     return {"protection_updated": protection_updated, "reversed_count": reversed_count}
 
