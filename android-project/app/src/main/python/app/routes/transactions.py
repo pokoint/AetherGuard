@@ -86,7 +86,7 @@ def _fetch_steam_lowest_cny(market_hash_name: str, app_id: int = 730) -> Optiona
         return None
     prices = batch_fetch_prices({name}, app_id=app_id)
     return prices.get(name)
-def _enrich_purchases_with_current_prices(transactions: list) -> None:
+def _enrich_purchases_with_current_prices(transactions: list, *, force_refresh: bool = False) -> None:
     """Fill current_market_price on unsold purchase records using shared batch_fetch_prices."""
     purchases = [t for t in transactions if t.get("type") == "purchase"]
     if not purchases:
@@ -100,7 +100,7 @@ def _enrich_purchases_with_current_prices(transactions: list) -> None:
             names.add(name)
     if not names:
         return
-    prices = batch_fetch_prices(names)
+    prices = batch_fetch_prices(names, force_refresh=force_refresh)
     for t in purchases:
         name = (t.get("name") or "").strip()
         if name in prices and t.get("sale_price") is None:
@@ -146,7 +146,7 @@ def api_add_purchase(body: AddPurchaseBody):
         append_purchase(rec)
     return {"ok": True, "added": qty}
 @router.get("/api/transactions")
-def api_transactions(enrich_current_price: bool = False):
+def api_transactions(enrich_current_price: bool = False, force_price: bool = False):
     from urllib.parse import quote
     from app.accounts import get_current_account
     from app.config_loader import get_steam_credentials
@@ -218,6 +218,10 @@ def api_transactions(enrich_current_price: bool = False):
         if mp is not None:
             row["market_price"] = round(float(mp), 2)
         sp = p.get("sale_price")
+        is_sold = sp is not None and float(sp or 0) > 0
+        is_reversed = bool(p.get("reversed"))
+        is_listing = bool(p.get("listing")) and not is_sold and not is_reversed
+        eff_protected = bool(p.get("trade_protected")) and not is_sold and not is_listing and not is_reversed
         if sp is not None:
             row["sale_price"] = round(float(sp), 2)
         sa = p.get("sold_at")
@@ -239,9 +243,10 @@ def api_transactions(enrich_current_price: bool = False):
         ):
             if p.get(key) is not None:
                 row[key] = str(p.get(key))
-        for bool_k in ("trade_protected", "reversed"):
-            if p.get(bool_k) is not None:
-                row[bool_k] = bool(p.get(bool_k))
+        if p.get("trade_protected") is not None:
+            row["trade_protected"] = eff_protected
+        if p.get("reversed") is not None:
+            row["reversed"] = is_reversed
         for float_k in ("protection_until", "reversed_at"):
             if p.get(float_k) is not None:
                 row[float_k] = float(p.get(float_k))
@@ -258,7 +263,7 @@ def api_transactions(enrich_current_price: bool = False):
             f"https://steamcommunity.com/market/listings/730/{name_q}" if name_q else ""
         )
         if steam_id and aid:
-            ctx_id = "16" if p.get("trade_protected") else "2"
+            ctx_id = "16" if eff_protected else "2"
             row["steam_inventory_url"] = (
                 f"https://steamcommunity.com/profiles/{steam_id}/inventory/#730_{ctx_id}_{aid}"
             )
@@ -288,8 +293,8 @@ def api_transactions(enrich_current_price: bool = False):
         _populate_fx_row(row, s, is_sale_row=True)
         out.append(row)
     out.sort(key=lambda x: x["at"], reverse=True)
-    if enrich_current_price and is_steam_background_allowed():
-        _enrich_purchases_with_current_prices(out)
+    if enrich_current_price and (force_price or is_steam_background_allowed()):
+        _enrich_purchases_with_current_prices(out, force_refresh=force_price)
     cfg = load_app_config_validated().get("pipeline", {})
     resell_ratio = float(cfg.get("resell_ratio", 0.85))
     if resell_ratio <= 0:
@@ -331,6 +336,10 @@ def api_update_transaction(body: TransactionUpdateBody):
                 2,
             )
             data["sold_at"] = __import__("time").time()
+            data["listing"] = False
+            data["listing_status"] = None
+            data["trade_protected"] = False
+            data["pending_receipt"] = False
         else:
             data["sale_price"] = None
             data["sold_at"] = None
@@ -338,6 +347,10 @@ def api_update_transaction(body: TransactionUpdateBody):
         if float(body.sale_price) > 0:
             data["sale_price"] = round(float(body.sale_price), 2)
             data["sold_at"] = __import__("time").time()
+            data["listing"] = False
+            data["listing_status"] = None
+            data["trade_protected"] = False
+            data["pending_receipt"] = False
         else:
             data["sale_price"] = None
             data["sold_at"] = None
@@ -347,7 +360,11 @@ def api_update_transaction(body: TransactionUpdateBody):
         data["assetid"] = body.assetid if body.assetid else None
     if body.listing is not None:
         data["listing"] = bool(body.listing)
-        if not body.listing:
+        if body.listing:
+            data["trade_protected"] = False
+            data["pending_receipt"] = False
+            data["listing_status"] = None
+        else:
             data["listing_status"] = None
     ok = False
     if body.type == "purchase":
@@ -358,7 +375,7 @@ def api_update_transaction(body: TransactionUpdateBody):
                 if body.db_id
                 else (purchases[body.idx] if 0 <= body.idx < len(purchases) else None)
             )
-            if target and (target.get("trade_protected") or target.get("reversed")):
+            if target and ((target.get("trade_protected") and not target.get("listing")) or target.get("reversed")):
                 reason = "已撤回" if target.get("reversed") else "处于 Steam 7天交易保护期"
                 return {"ok": False, "error": f"该物品{reason}，暂不可标记或上架出售"}
         ok = update_purchase_by_id(body.db_id, data) if body.db_id else update_purchase(body.idx, data)
@@ -381,7 +398,9 @@ def api_stats():
     reversed_count = sum(1 for p in purchases if p.get("reversed"))
     protected_count = sum(
         1 for p in valid_purchases
-        if p.get("trade_protected") and not (p.get("sale_price") is not None and float(p.get("sale_price") or 0) > 0)
+        if p.get("trade_protected")
+        and not p.get("listing")
+        and not (p.get("sale_price") is not None and float(p.get("sale_price") or 0) > 0)
     )
 
     total_purchased = sum(float(p.get("price", 0) or 0) for p in valid_purchases)
@@ -421,9 +440,11 @@ def api_stats():
         name_q = quote((p.get("name") or "").strip(), safe="")
         aid = str(p.get("assetid") or "").strip()
         sp = p.get("sale_price")
+        is_sold_r = sp is not None and float(sp or 0) > 0
+        eff_tp_r = bool(p.get("trade_protected")) and not p.get("listing") and not is_sold_r and not p.get("reversed")
         if p.get("reversed"):
             st = "reversed"
-        elif sp is not None and float(sp or 0) > 0:
+        elif is_sold_r:
             st = "sold"
         elif p.get("listing"):
             st = "listing"
@@ -433,7 +454,7 @@ def api_stats():
             st = "pending"
         else:
             st = "holding"
-        ctx_id = "16" if p.get("trade_protected") else "2"
+        ctx_id = "16" if eff_tp_r else "2"
         recent_items.append({
             "db_id": p.get("_db_id"),
             "name": p.get("name", ""),
@@ -443,7 +464,7 @@ def api_stats():
             "at": float(p.get("at") or 0),
             "assetid": aid,
             "status": st,
-            "trade_protected": bool(p.get("trade_protected")),
+            "trade_protected": eff_tp_r,
             "reversed": bool(p.get("reversed")),
             "buff_goods_url": f"https://buff.163.com/goods/{gid}" if gid > 0 else "",
             "buff_order_url": "https://buff.163.com/market/buy_order/history?game=csgo" if (p.get("buff_order_id") or p.get("bill_order_id")) else "",
@@ -600,7 +621,7 @@ def api_sync_sold_from_history():
     def log_fn(msg: str, level: str = "info"):
         log(msg, level, category="sync_sold")
     try:
-        ok, result = run_sync_sold_from_history(log_fn=log_fn)
+        ok, result = run_sync_sold_from_history(log_fn=log_fn, manual=True)
         if not ok:
             return {"ok": False, "error": result.get("error", "同步失败")}
         reload_transactions()
@@ -608,7 +629,11 @@ def api_sync_sold_from_history():
             "ok": True,
             "updated": result.get("updated", 0),
             "filled": result.get("filled", 0),
+            "listing_synced": result.get("listing_synced", 0),
             "sold_count": result.get("sold_count", 0),
+            "active_listings_count": result.get("active_listings_count", 0),
+            "protection_updated": result.get("protection_updated", 0),
+            "reversed_count": result.get("reversed_count", 0),
         }
     except Exception as e:
         log(str(e), "error", category="sync_sold")
@@ -698,6 +723,7 @@ def api_receive_now():
                     from app.steam_listings import fetch_my_listings
                     steam_cookies = (get_steam_credentials() or {}).get("cookies")
                     active_ids = set()
+                    ok_l = False
                     if steam_cookies:
                         ok_l, ids, _err_l, _ = fetch_my_listings(steam_cookies)
                         if ok_l and ids:
@@ -707,7 +733,7 @@ def api_receive_now():
                         update_purchase_by_id,
                         inv_items,
                         buff_client=client,
-                        active_listing_ids=active_ids,
+                        active_listing_ids=active_ids if ok_l else None,
                         game=game,
                         log_fn=lambda m, lvl="info": log(m, lvl, category="receive"),
                     )

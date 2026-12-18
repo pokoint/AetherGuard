@@ -229,8 +229,28 @@ def sync_trade_protection_and_reversals(
         if not aid:
             continue
         inv_it = inv_by_asset.get(aid)
+        if aid in listed_ids:
+            patch = {}
+            if not row.get("listing"):
+                patch["listing"] = True
+            if row.get("listing_status"):
+                patch["listing_status"] = None
+            if row.get("trade_protected"):
+                patch["trade_protected"] = False
+            if row.get("pending_receipt"):
+                patch["pending_receipt"] = False
+            if patch and update_purchase_by_id(db_id, patch):
+                if row.get("trade_protected"):
+                    protection_updated += 1
+            continue
+        if row.get("listing") and inv_it is None:
+            if row.get("trade_protected") and update_purchase_by_id(db_id, {"trade_protected": False}):
+                protection_updated += 1
+            continue
         if inv_it is not None:
             inv_tp = bool(inv_it.get("trade_protected")) or str(inv_it.get("contextid") or "") == "16"
+            if row.get("listing") and inv_tp and str(inv_it.get("contextid") or "") != "16":
+                inv_tp = False
             inv_pu = inv_it.get("protection_until") or inv_it.get("cooldown_at")
             was_tp = bool(row.get("trade_protected"))
             patch = {}
@@ -242,7 +262,7 @@ def sync_trade_protection_and_reversals(
                 protection_updated += 1
                 if was_tp and not inv_tp:
                     unlocked_items.append((db_id, str(row.get("name") or aid)))
-        elif aid not in listed_ids and not row.get("listing"):
+        else:
             missing_rows.append(row)
 
     if unlocked_items:

@@ -26,6 +26,12 @@ def steam_market_cooldown_remaining() -> float:
     return _history_cooldown.remaining()
 
 
+def clear_history_cache() -> None:
+    """Clear in-memory Steam price history cache."""
+    with _history_lock:
+        _history_cache.clear()
+
+
 class SteamClient:
     def __init__(
         self,

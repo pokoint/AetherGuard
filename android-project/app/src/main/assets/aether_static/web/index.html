@@ -496,6 +496,8 @@
           <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
             <span id="pending-receipt-badge" class="badge" style="font-size:12px">待收货 0 件</span>
             <button type="button" id="btn-receive-now" class="btn btn-sm btn-secondary">立即检查收货</button>
+            <button type="button" id="btn-dash-sync-all" class="btn btn-sm btn-secondary">手动更新与同步</button>
+            <button type="button" id="btn-dash-oneclick-sell" class="btn btn-sm btn-primary">一键上架可售</button>
             <button type="button" id="btn-dash-float" class="btn btn-sm btn-secondary hidden">悬浮窗监控</button>
             <button type="button" id="btn-dash-bg" class="btn btn-sm btn-secondary hidden">后台运行</button>
           </div>
@@ -538,8 +540,11 @@
           <div class="panel-toolbar-row">
             <span class="label">持有饰品</span>
             <button id="btn-holdings-multiselect" class="btn btn-sm btn-secondary">多选</button>
+            <button id="btn-holdings-oneclick-sell" class="btn btn-sm btn-primary">一键上架可售</button>
+            <button id="btn-holdings-refresh-prices" class="btn btn-sm btn-secondary">更新最新市场价</button>
+            <button id="btn-holdings-sync-sold" class="btn btn-sm btn-secondary">同步在售/已售</button>
             <div id="holdings-batch-actions" class="hidden" style="display:none;gap:8px;align-items:center;">
-              <button id="btn-holdings-batch-sell" class="btn btn-sm btn-primary">批量出售</button>
+              <button id="btn-holdings-batch-sell" class="btn btn-sm btn-primary">批量记已售</button>
               <button id="btn-holdings-batch-del" class="btn btn-sm btn-danger-outline">批量删除</button>
             </div>
           </div>
@@ -583,6 +588,8 @@
           <div class="panel-toolbar-row">
             <span class="label">操作记录</span>
             <button id="btn-history-multiselect" class="btn btn-sm btn-secondary">多选</button>
+            <button id="btn-history-sync-sold" class="btn btn-sm btn-primary">同步在售/已售与统计</button>
+            <button id="btn-history-refresh" class="btn btn-sm btn-secondary">手动刷新</button>
             <div id="history-batch-actions" class="hidden" style="display:none;gap:8px;align-items:center;">
               <button id="btn-history-batch-del" class="btn btn-sm btn-danger-outline">批量删除</button>
             </div>
@@ -637,6 +644,7 @@
       <section id="panel-analytics" class="panel">
         <div class="panel-toolbar">
           <span class="label">饰品交易统计</span>
+          <button id="btn-analytics-sync-sold" class="btn btn-sm btn-secondary">同步已售并刷新统计</button>
         </div>
         <div class="table-container">
           <table id="analytics-table">
@@ -1353,7 +1361,9 @@
             <span class="value mono" id="inv-tax-value">0.00</span>
           </div>
           <button id="btn-refresh-inventory" class="btn btn-sm btn-secondary">立即刷新</button>
-          <button id="btn-inventory-add-holdings" class="btn btn-sm btn-primary" disabled>添加所选到持有饰品（0）</button>
+          <button id="btn-inv-refresh-prices" class="btn btn-sm btn-secondary">更新最新价</button>
+          <button id="btn-inv-oneclick-sell" class="btn btn-sm btn-primary">一键上架</button>
+          <button id="btn-inventory-add-holdings" class="btn btn-sm btn-secondary" disabled>添加所选到持有饰品（0）</button>
           <span id="inv-data-status" class="muted small" role="status">库存尚未刷新</span>
         </div>
         <div class="table-container">
@@ -2117,6 +2127,40 @@
     </div>
   </div>
 
+  <div id="oneclick-sell-overlay" class="relogin-overlay hidden">
+    <div class="relogin-modal" style="max-width:780px;width:95vw;max-height:88vh;padding:18px;display:flex;flex-direction:column">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <h3 style="margin:0">一键上架 Steam 市场（实时买一/卖一 · 税前/税后）</h3>
+        <button type="button" id="btn-oneclick-reprice" class="btn btn-sm btn-secondary">重新查询最新价</button>
+      </div>
+      <div id="oneclick-sell-summary" class="muted small" style="margin:8px 0;line-height:1.5">正在拉取实时库存与最新 Steam 卖盘…</div>
+      <div style="overflow:auto;flex:1;min-height:140px;max-height:50vh;border:1px solid var(--border);border-radius:10px">
+        <table style="width:100%;min-width:560px;border-collapse:collapse;font-size:12px">
+          <thead>
+            <tr style="text-align:left;color:var(--text-muted,#9aa6b8);border-bottom:1px solid var(--border)">
+              <th style="padding:8px 6px"><input type="checkbox" id="oneclick-select-all" checked aria-label="全选上架" /></th>
+              <th style="padding:8px 6px">饰品名称 / 市场买一·卖一</th>
+              <th style="padding:8px 6px">购入 / 参价</th>
+              <th style="padding:8px 6px">税前标价(买家付) / 税后实收</th>
+              <th style="padding:8px 6px">变动 / 预估盈亏</th>
+            </tr>
+          </thead>
+          <tbody id="oneclick-sell-tbody"></tbody>
+        </table>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-top:12px">
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer">
+          <input type="checkbox" id="oneclick-auto-confirm" checked />
+          <span>上架后自动执行 Steam 令牌确认（需已同步确认密钥）</span>
+        </label>
+        <div style="display:flex;gap:8px">
+          <button type="button" id="oneclick-sell-cancel" class="btn btn-secondary">取消</button>
+          <button type="button" id="oneclick-sell-confirm" class="btn btn-primary">确认一键上架</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="sell-tx-overlay" class="relogin-overlay hidden">
     <div class="relogin-modal">
       <h3>售出</h3>
@@ -2125,6 +2169,7 @@
         <label for="sell-tx-price">实际到手金额（税后）</label>
         <input type="number" id="sell-tx-price" step="0.01" min="0.01" placeholder="填写 Steam 实际到账金额" />
         <span class="field-hint">记录时会换算为税前出售价，与自动售出记录保持一致。</span>
+        <div id="sell-tx-calc-preview" class="muted small" style="margin-top:6px;line-height:1.5">输入实收金额后，将自动显示对应税前标价与当前参考价。</div>
       </div>
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
         <button type="button" id="sell-tx-cancel" class="btn btn-secondary">取消</button>

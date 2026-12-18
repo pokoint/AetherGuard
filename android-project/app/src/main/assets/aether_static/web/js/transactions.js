@@ -22,6 +22,8 @@ function _renderItemNameWithLinks(t) {
   const pills = [];
   if (t.reversed) {
     pills.push(`<span class="badge" style="font-size:10px;margin-left:4px;color:#ef4444;border-color:#ef4444">↩ 已撤回</span>`);
+  } else if (t.listing && !sold) {
+    pills.push(`<span class="badge" style="font-size:10px;margin-left:4px;color:#10B981;border-color:#10B981">出售中</span>`);
   } else if (t.trade_protected && !sold) {
     let tip = "Steam 7天交易保护中，保护期内禁止出售";
     if (t.protection_until) {
@@ -77,17 +79,23 @@ function renderTxTable(tbody, list, isPurchase = false, resellRatio = 0.85, mult
     const nameText = (t.name || "—").toString();
     const idx = t.idx;
     const type = t.type;
-    const sellBlocked = Boolean(t.trade_protected || t.pending_receipt || t.reversed);
+    const isListing = Boolean(t.listing && !t.reversed);
+    const effProtected = Boolean(t.trade_protected && !isListing);
+    const sellBlocked = Boolean(effProtected || t.pending_receipt || t.reversed);
     const sellBlockTitle = t.reversed
       ? "该交易已撤回"
-      : t.trade_protected
+      : effProtected
         ? "该物品正处于 Steam 7天交易保护期，暂不可出售"
         : "待收货物品尚未入库";
-    const sellBtnHtml = `<button type="button" class="btn btn-sm ${sellBlocked ? "btn-secondary" : "btn-primary"} tx-btn-sell" data-type="${escapeHtml(type)}" data-idx="${idx}" ${sellBlocked ? `disabled title="${escapeHtml(sellBlockTitle)}"` : ""}>${t.trade_protected ? "保护中" : "售出"}</button>`;
+    const sellBtnHtml = `<button type="button" class="btn btn-sm ${sellBlocked ? "btn-secondary" : "btn-primary"} tx-btn-sell" data-type="${escapeHtml(type)}" data-idx="${idx}" ${sellBlocked ? `disabled title="${escapeHtml(sellBlockTitle)}"` : ""}>${effProtected ? "保护中" : "记已售"}</button>`;
+    const canQuickList = isPurchase && !sellBlocked && !t.listing && Boolean(t.assetid);
+    const quickListBtnHtml = canQuickList
+      ? ` <button type="button" class="btn btn-sm btn-primary tx-btn-list-one" data-assetid="${escapeHtml(String(t.assetid))}">上架</button>`
+      : "";
     const actHtml = isPurchase
       ? (multiSelectMode
         ? `<button type="button" class="btn btn-sm btn-edit tx-btn-edit" data-type="${escapeHtml(type)}" data-idx="${idx}">编辑</button>`
-        : `<button type="button" class="btn btn-sm btn-edit tx-btn-edit" data-type="${escapeHtml(type)}" data-idx="${idx}">编辑</button> ${sellBtnHtml} <button type="button" class="btn btn-sm btn-danger-outline tx-btn-del" data-type="${escapeHtml(type)}" data-idx="${idx}">删除</button>`)
+        : `<button type="button" class="btn btn-sm btn-edit tx-btn-edit" data-type="${escapeHtml(type)}" data-idx="${idx}">编辑</button>${quickListBtnHtml} ${sellBtnHtml} <button type="button" class="btn btn-sm btn-danger-outline tx-btn-del" data-type="${escapeHtml(type)}" data-idx="${idx}">删除</button>`)
       : `<button type="button" class="btn btn-sm btn-edit tx-btn-edit" data-type="${escapeHtml(type)}" data-idx="${idx}">编辑</button> <button type="button" class="btn btn-sm btn-danger-outline tx-btn-del" data-type="${escapeHtml(type)}" data-idx="${idx}">删除</button>`;
     const checkCell = isPurchase && multiSelectMode ? `<td class="holding-select-cell"><input type="checkbox" class="holding-checkbox" data-idx="${idx}" /></td>` : "";
     const accCur = (t.account_currency || "CNY").toUpperCase();
@@ -179,21 +187,37 @@ function renderTxTable(tbody, list, isPurchase = false, resellRatio = 0.85, mult
       el("edit-tx-overlay").classList.remove("hidden");
     });
   });
+  tbody.querySelectorAll(".tx-btn-list-one").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const aid = (btn.dataset.assetid || "").trim();
+      if (!aid) return;
+      if (typeof openOneClickSellModal === "function") {
+        openOneClickSellModal([aid], true);
+      }
+    });
+  });
   tbody.querySelectorAll(".tx-btn-sell").forEach(btn => {
     btn.addEventListener("click", () => {
       const idx = parseInt(btn.dataset.idx, 10);
       const t = list.find(x => x.type === "purchase" && x.idx === idx);
       if (!t) return;
-      if (t.trade_protected || t.pending_receipt || t.reversed) {
-        toast("暂不可出售", t.reversed ? "该记录已撤回" : t.trade_protected ? "物品正处于 Steam 7天交易保护期" : "待收货物品尚未入库");
+      const effProtected = Boolean(t.trade_protected && !t.listing);
+      if (effProtected || t.pending_receipt || t.reversed) {
+        toast("暂不可出售", t.reversed ? "该记录已撤回" : effProtected ? "物品正处于 Steam 7天交易保护期" : "待收货物品尚未入库");
         return;
       }
       const nameEl = el("sell-tx-item-name");
       if (nameEl) nameEl.textContent = t.name || "—";
-      el("sell-tx-overlay").dataset.sellIdx = String(idx);
+      const ovSell = el("sell-tx-overlay");
+      ovSell.dataset.sellIdx = String(idx);
+      ovSell.dataset.sellCostPrice = t.price != null ? String(t.price) : "";
+      ovSell.dataset.sellMarketPrice = t.current_market_price != null ? String(t.current_market_price) : "";
       const priceEl = el("sell-tx-price");
-      if (priceEl) priceEl.value = "";
-      el("sell-tx-overlay").classList.remove("hidden");
+      if (priceEl) {
+        priceEl.value = "";
+        priceEl.dispatchEvent(new Event("input"));
+      }
+      ovSell.classList.remove("hidden");
       if (priceEl) priceEl.focus();
     });
   });
@@ -217,8 +241,8 @@ function renderPurchaseHistoryTable(tbody, list, resellRatio = 0.85, multiSelect
     const sold = t.sale_price != null && Number(t.sale_price) > 0;
     const listingError = t.listing_status === "error";
     const receivedUnmatched = t.pending_receipt === false && !t.assetid && (t.buff_order_id || t.bill_order_id);
-    const statusStr = t.reversed ? "已撤回" : t.pending_receipt ? "待收货" : sold ? "已出售" : (t.trade_protected ? "7天保护中" : listingError ? "ERROR" : t.listing ? "出售中" : receivedUnmatched ? "已收货（库存待匹配）" : "持有中");
-    const statusCellClass = t.reversed ? "status-error" : t.pending_receipt ? "status-pending" : sold ? "status-sold" : t.trade_protected ? "status-pending" : listingError ? "status-error" : t.listing ? "status-listing" : "status-holding";
+    const statusStr = t.reversed ? "已撤回" : sold ? "已出售" : t.listing ? "出售中" : t.pending_receipt ? "待收货" : t.trade_protected ? "7天保护中" : listingError ? "ERROR" : receivedUnmatched ? "已收货（库存待匹配）" : "持有中";
+    const statusCellClass = t.reversed ? "status-error" : sold ? "status-sold" : t.listing ? "status-listing" : t.pending_receipt ? "status-pending" : t.trade_protected ? "status-pending" : listingError ? "status-error" : "status-holding";
     const saleHtml = sold ? _fmtDualPriceHtml(t.sale_price_cny ?? t.sale_price, t.sale_price_local, accSym, accCur, true, fxRate) : "—";
     let discountRatioStr = "—", cashProfitStr = "—", selfUseStr = "—", discountRatioClass = "";
     if (sold) {
@@ -444,22 +468,28 @@ function syncHistoryMultiSelectUI() {
 function getCurrentPriceRefreshMinutes() {
   return Math.max(1, parseInt(el("cfg-current-price-refresh-minutes")?.value, 10) || 10);
 }
-async function refreshTransactions() {
+async function refreshTransactions(forceEnrichPrices = false) {
   const tbodyP = document.querySelector("#transactions-table-purchases tbody");
   const tbodyS = document.querySelector("#transactions-table-sales tbody");
   const tbodyHistory = document.querySelector("#transactions-table-purchase-history tbody");
   const summaryEl = el("purchases-summary");
   if (!tbodyP && !tbodyS && !tbodyHistory) return;
   try {
-    const d = await fetchJson(API + "/transactions?enrich_current_price=0");
+    const query = forceEnrichPrices
+      ? "enrich_current_price=1&force_price=1"
+      : "enrich_current_price=0";
+    const d = await fetchJson(API + "/transactions?" + query);
     const all = d.transactions || [];
-    const byKey = (t) => `${t.type}:${t.idx}`;
-    const enrichedMap = new Map((lastEnrichData || []).map((t) => [byKey(t), t]));
-    for (const t of all) {
-      const e = enrichedMap.get(byKey(t));
-      if (e && e.current_market_price != null) t.current_market_price = e.current_market_price;
+    if (!forceEnrichPrices) {
+      const byKey = (t) => `${t.type}:${t.idx}`;
+      const enrichedMap = new Map((lastEnrichData || []).map((t) => [byKey(t), t]));
+      for (const t of all) {
+        const e = enrichedMap.get(byKey(t));
+        if (e && e.current_market_price != null) t.current_market_price = e.current_market_price;
+      }
     }
     lastEnrichData = all;
+    if (forceEnrichPrices) lastEnrichTime = Date.now();
     applyTransactionsToUI(all, summaryEl, tbodyP, tbodyS, tbodyHistory, d.resell_ratio);
   } catch (e) {
     toast("加载操作记录失败", e.message || "");

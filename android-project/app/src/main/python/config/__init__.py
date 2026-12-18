@@ -189,6 +189,7 @@ def update_steam_credentials(
     session_id: str,
     steam_id: str = None,
     store_cookies: Optional[str] = None,
+    refresh_token: Optional[str] = None,
 ) -> None:
     global _cache
     _ensure_switch_listener()
@@ -209,6 +210,10 @@ def update_steam_credentials(
                 steam["store_cookies"] = filtered_store
         elif prev_steam.get("store_cookies") and (not sid or prev_steam.get("steam_id") in (None, "", sid)):
             steam["store_cookies"] = prev_steam["store_cookies"]
+        if refresh_token is not None and str(refresh_token).strip():
+            steam["refresh_token"] = str(refresh_token).strip()
+        elif prev_steam.get("refresh_token") and (not sid or prev_steam.get("steam_id") in (None, "", sid)):
+            steam["refresh_token"] = prev_steam["refresh_token"]
         if aid:
             acct_map[aid] = copy.deepcopy(steam)
             data["account_steam"] = acct_map

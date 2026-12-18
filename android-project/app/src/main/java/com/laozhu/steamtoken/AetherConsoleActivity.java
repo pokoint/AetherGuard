@@ -484,12 +484,14 @@ public class AetherConsoleActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                AetherService.syncCookiesFromAether(AetherConsoleActivity.this);
-            }
-        }).start();
+        if (!needRefreshAfterLogin) {
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    AetherService.syncCookiesFromAether(AetherConsoleActivity.this);
+                }
+            }).start();
+        }
     }
 
     @Override

@@ -50,6 +50,18 @@ _price_cache: Dict[str, tuple[float, dict]] = {}
 _PRICE_CACHE_TTL = 180.0
 
 
+def clear_price_cache(names: Optional[set] = None) -> None:
+    """Clear CSQAQ in-memory price cache (all or selected hash names)."""
+    with _price_cache_lock:
+        if not names:
+            _price_cache.clear()
+            return
+        for n in names:
+            key = str(n or "").strip()
+            if key:
+                _price_cache.pop(key, None)
+
+
 def _good_id_file() -> Path:
     return get_config_dir() / "csqaq_good_ids.json"
 
@@ -713,20 +725,23 @@ class CsqaqClient:
         _save_good_id_entries(id_updates)
         return rows
 
-    def get_prices_by_hash_names(self, names: List[str]) -> Dict[str, dict]:
+    def get_prices_by_hash_names(self, names: List[str], *, force: bool = False) -> Dict[str, dict]:
         clean = [str(n).strip() for n in (names or []) if str(n).strip()]
         if not clean or not self.api_token:
             return {}
         now = time.monotonic()
         out: Dict[str, dict] = {}
         missing: List[str] = []
-        with _price_cache_lock:
-            for n in clean:
-                entry = _price_cache.get(n)
-                if entry and (now - entry[0]) < _PRICE_CACHE_TTL:
-                    out[n] = entry[1]
-                else:
-                    missing.append(n)
+        if force:
+            missing = list(dict.fromkeys(clean))
+        else:
+            with _price_cache_lock:
+                for n in clean:
+                    entry = _price_cache.get(n)
+                    if entry and (now - entry[0]) < _PRICE_CACHE_TTL:
+                        out[n] = entry[1]
+                    else:
+                        missing.append(n)
 
         id_updates: Dict[str, int] = {}
         for i in range(0, len(missing), 50):

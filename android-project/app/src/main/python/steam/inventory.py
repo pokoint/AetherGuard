@@ -27,8 +27,24 @@ def fetch_inventory(
         return r.json()
     except Exception:
         return None
+def _is_empty_inventory_payload(data) -> bool:
+    """Return True when Steam returns HTTP 200 for a legitimately empty inventory context."""
+    if data is None:
+        return True
+    if not isinstance(data, dict) or data.get("success") not in (1, True):
+        return False
+    if "total_inventory_count" in data:
+        try:
+            if int(data.get("total_inventory_count") or 0) == 0:
+                return True
+        except (TypeError, ValueError):
+            pass
+    # Steam sometimes returns {"success": 1, "rwgrsn": -2} when contextid=16 (protected items) is empty
+    return "assets" not in data and "descriptions" not in data
+
+
 def check_session_validity(data: dict) -> Tuple[bool, str]:
-    if not data or data.get("success") != 1:
+    if not isinstance(data, dict) or data.get("success") not in (1, True):
         return False, "API 请求失败 (success != 1)"
     assets = data.get("assets")
     total_count_exists = "total_inventory_count" in data
@@ -43,15 +59,15 @@ def _fetch_full_context(
     *,
     count: int = 75,
     lang: str = "english",
+    max_429_retries: int = 1,
 ) -> Optional[Tuple[List[dict], List[dict]]]:
-    import time
     from utils.delay import jittered_sleep
     url = f"https://steamcommunity.com/inventory/{steam_id}/{app_id}/{context_id}"
     all_assets: List[dict] = []
     descriptions_map: dict = {}
     last_assetid: Optional[str] = None
     _429_attempts = 0
-    _MAX_429_RETRIES = 3
+    _MAX_429_RETRIES = max(0, int(max_429_retries))
     while True:
         params = {
             "l": lang,
@@ -63,14 +79,14 @@ def _fetch_full_context(
             params["start_assetid"] = last_assetid
         try:
             r = session.get(url, params=params, timeout=15)
-            if r.status_code == 403:
+            if r.status_code in (401, 403):
                 raise SteamAuthExpired()
             if r.status_code != 200:
                 if r.status_code == 429:
                     _429_attempts += 1
                     if _429_attempts > _MAX_429_RETRIES:
                         return None
-                    jittered_sleep(10 * (2 ** (_429_attempts - 1)))
+                    jittered_sleep(2.5)
                     continue
                 return None
             try:
@@ -79,6 +95,8 @@ def _fetch_full_context(
                 if r.text and "login" in r.text.lower()[:8000]:
                     raise SteamAuthExpired()
                 return None
+            if _is_empty_inventory_payload(data):
+                return all_assets, list(descriptions_map.values())
             valid, msg = check_session_validity(data)
             if not valid:
                 raise SteamAuthExpired()
@@ -123,29 +141,46 @@ def fetch_cs2_inventory(
     lang: str = "english",
     count: int = 75,
 ) -> Optional[dict]:
-    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from concurrent.futures import ThreadPoolExecutor
     combined_assets: List[dict] = []
     combined_descs: List[dict] = []
     def _fetch_ctx(context_id: int):
         return _fetch_full_context(session, steam_id, CS2_APP_ID, context_id, count=count, lang=lang)
     results = {}
+    main_auth_expired = False
+    main_ok = False
     with ThreadPoolExecutor(max_workers=2) as pool:
         future_main = pool.submit(_fetch_ctx, CS2_CONTEXT_MAIN)
         future_sec = pool.submit(_fetch_ctx, CS2_CONTEXT_SECONDARY)
-        for ctx_name, fut in [("main", future_main), ("secondary", future_sec)]:
-            try:
-                results[ctx_name] = fut.result()
-            except SteamAuthExpired:
-                return {"auth_expired": True}
-            except Exception:
-                results[ctx_name] = None
+        try:
+            res_main = future_main.result()
+            if isinstance(res_main, tuple):
+                main_ok = True
+                results["main"] = res_main
+            else:
+                results["main"] = None
+        except SteamAuthExpired:
+            main_auth_expired = True
+        except Exception:
+            results["main"] = None
+
+        try:
+            res_sec = future_sec.result()
+            results["secondary"] = res_sec if isinstance(res_sec, tuple) else ([], [])
+        except Exception:
+            # Secondary context (contextid=16, 7-day protected items) is frequently
+            # empty or restricted; never let it invalidate a valid main context.
+            results["secondary"] = ([], [])
+
+    if main_auth_expired:
+        return {"auth_expired": True}
     for key in ("main", "secondary"):
         ctx_data = results.get(key)
         if ctx_data:
             a, d = ctx_data
             combined_assets.extend(a)
             combined_descs.extend(d)
-    if not combined_assets and not combined_descs:
+    if not main_ok and not combined_assets and not combined_descs:
         return None
     unique_desc = {}
     for d in combined_descs:

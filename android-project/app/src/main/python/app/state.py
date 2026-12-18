@@ -167,7 +167,14 @@ class State:
         if steam_market_cooldown.remaining() > 0:
             return False
         # pipeline在跑但处于等待类步骤时，后台任务可以插队跑
-        _idle_steps = {"", "TIME_LIMIT_WAIT", "NETWORK_OFFLINE", "CHECKOUT_PENDING"}
+        _idle_steps = {
+            "",
+            "TIME_LIMIT_WAIT",
+            "NETWORK_OFFLINE",
+            "CHECKOUT_PENDING",
+            "BUFF_COOLDOWN",
+            "ROUND_WAIT",
+        }
         with self._lock:
             if self._step == "STEAM_RATE_LIMITED":
                 return False

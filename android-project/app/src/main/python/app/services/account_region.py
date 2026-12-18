@@ -93,6 +93,7 @@ def refresh_account_region_currency(
     *,
     cookies_raw: Optional[str] = None,
     skip_unconfigured: bool = False,
+    prefer_cached: bool = False,
 ) -> dict:
     """Refresh Steam wallet currency and persist the matching display region.
 
@@ -124,6 +125,29 @@ def refresh_account_region_currency(
         actual_steam_id = steam_id_from_cookie_str(cookies) or saved_steam_id
         if expected_steam_id and actual_steam_id and expected_steam_id != actual_steam_id:
             raise RuntimeError("当前账号与已保存的 Steam Cookie 不一致，请重新验证当前账号或重新登录 Steam")
+
+        if prefer_cached:
+            prev_curr = str(acc.get("currency_code") or "").strip().upper()
+            prev_reg = str(acc.get("region_code") or "").strip().upper()
+            prev_ok = bool(acc.get("region_check_ok"))
+            prev_ts = float(acc.get("currency_checked_at") or 0.0)
+            manual_locked = bool(acc.get("manual_currency_locked"))
+            if manual_locked and prev_curr:
+                return {
+                    "ok": True,
+                    "source": "manual_lock",
+                    "currency_code": prev_curr,
+                    "region_code": prev_reg or _region_from_settlement_currency(prev_curr),
+                    "checked_at": checked_at,
+                }
+            if prev_curr and prev_ok and prev_ts > 0 and (checked_at - prev_ts) <= _VERIFIED_CURRENCY_CACHE_TTL:
+                return {
+                    "ok": True,
+                    "cached": True,
+                    "currency_code": prev_curr,
+                    "region_code": prev_reg or _region_from_settlement_currency(prev_curr),
+                    "checked_at": checked_at,
+                }
 
         from app.gift_engine import get_wallet_balance
 

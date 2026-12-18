@@ -150,24 +150,28 @@ def parse_cookies(cookie_str: str) -> dict:
             k, _, v = s.partition("=")
             out[k.strip()] = v.strip()
     return out
-def steam_login_cookie_expired(cookie_str: str) -> bool:
-    """Reject locally expired JWTs; unverified claims never establish validity."""
+def steam_cookie_jwt_exp(cookie_str: str) -> float:
+    """Return numeric JWT `exp` claim from steamLoginSecure, or 0.0 when unavailable."""
     secure = parse_cookies(cookie_str or "").get("steamLoginSecure", "")
     token = unquote(secure).partition("||")[2]
     parts = token.split(".")
     if len(parts) != 3:
-        return False
+        return 0.0
     try:
         payload = base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4))
         claims = json.loads(payload)
         expiry = claims.get("exp") if isinstance(claims, dict) else None
-        return (
-            type(expiry) in (int, float)
-            and math.isfinite(expiry)
-            and expiry <= time.time()
-        )
+        if type(expiry) in (int, float) and math.isfinite(expiry) and expiry > 0:
+            return float(expiry)
     except (ValueError, TypeError, OverflowError):
-        return False
+        pass
+    return 0.0
+
+
+def steam_login_cookie_expired(cookie_str: str) -> bool:
+    """Reject locally expired JWTs; unverified claims never establish validity."""
+    expiry = steam_cookie_jwt_exp(cookie_str)
+    return bool(expiry > 0.0 and expiry <= time.time())
 
 
 def create_market_session(

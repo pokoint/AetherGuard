@@ -362,6 +362,16 @@ def _compact_orderbook_data_to_cny(
     )
     if not orders:
         return None, f"{source}为空或无法解析卖单"
+    buy_orders = sorted(
+        _parse_compact_orders_cny(
+            data.get("rgCompactBuyOrders"),
+            currency,
+            usd_to_cny_rate,
+            exchange_rates,
+        ),
+        key=lambda x: x[0],
+        reverse=True,
+    )
     lowest_price = orders[0][0]
     raw_lowest = data.get("amtMinSellOrder")
     if raw_lowest is not None:
@@ -373,7 +383,23 @@ def _compact_orderbook_data_to_cny(
                 lowest_price = round(converted, 2)
         except (ValueError, TypeError):
             pass
-    return {"lowest_price": lowest_price, "sell_orders": orders}, None
+    highest_buy_price = buy_orders[0][0] if buy_orders else None
+    raw_max_buy = data.get("amtMaxBuyOrder")
+    if raw_max_buy is not None:
+        try:
+            converted_buy = _steam_cents_to_cny(
+                int(raw_max_buy), currency, usd_to_cny_rate, exchange_rates
+            )
+            if converted_buy is not None and converted_buy > 0:
+                highest_buy_price = round(converted_buy, 2)
+        except (ValueError, TypeError):
+            pass
+    return {
+        "lowest_price": lowest_price,
+        "highest_buy_price": highest_buy_price,
+        "sell_orders": orders,
+        "buy_orders": buy_orders,
+    }, None
 
 def _extract_ssr_orderbook_cny(
     html: str,
@@ -829,8 +855,25 @@ def get_sell_orders_cny(
             lowest_price = cents_to_yuan(int(raw_lowest))
         except (ValueError, TypeError):
             pass
+    raw_highest_buy = data.get("highest_buy_order")
+    highest_buy_price: Optional[float] = None
+    if raw_highest_buy is not None:
+        try:
+            highest_buy_price = cents_to_yuan(int(raw_highest_buy))
+        except (ValueError, TypeError):
+            pass
     sell_orders = _parse_sell_order_graph(data.get("sell_order_graph", []))
-    result = {"lowest_price": lowest_price, "sell_orders": sell_orders}
+    buy_orders = _parse_sell_order_graph(data.get("buy_order_graph", []))
+    if highest_buy_price is None and buy_orders:
+        pos_buys = [p for p, _v in buy_orders if p > 0]
+        if pos_buys:
+            highest_buy_price = max(pos_buys)
+    result = {
+        "lowest_price": lowest_price,
+        "highest_buy_price": highest_buy_price,
+        "sell_orders": sell_orders,
+        "buy_orders": buy_orders,
+    }
     if use_cache:
         with _sell_orders_cache_lock:
             _sell_orders_cache[key] = (result, time.time() + _SELL_ORDERS_TTL)

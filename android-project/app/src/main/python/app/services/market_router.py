@@ -41,6 +41,26 @@ class MarketDataRouter:
             "steam": {"requests": 0, "success": 0, "errors": 0, "rate_limits": 0},
         }
 
+    def clear_price_caches(self, names: Optional[set] = None) -> None:
+        """Clear cached quote and history snapshots so manual or cooldown refreshes read live data."""
+        with self._lock:
+            if not names:
+                self._feed_price_map.clear()
+                self._buff_price_map.clear()
+                self._source_quotes.clear()
+                self._divergent_items.clear()
+                self._history_cache.clear()
+                return
+            clean = {str(n).strip() for n in names if str(n or "").strip()}
+            for n in clean:
+                self._feed_price_map.pop(n, None)
+                self._buff_price_map.pop(n, None)
+                self._source_quotes.pop(n, None)
+                self._divergent_items.pop(n, None)
+            for k in list(self._history_cache.keys()):
+                if len(k) > 1 and str(k[1]).strip() in clean:
+                    self._history_cache.pop(k, None)
+
     def _inc(self, source: str, key: str) -> None:
         with self._lock:
             bucket = self._metrics.setdefault(source, {"requests": 0, "success": 0, "errors": 0, "rate_limits": 0})
@@ -573,6 +593,7 @@ class MarketDataRouter:
             return True
 
         ref_price = 0.0
+        buy_price = 0.0
         sell_num = 1
         source_tag = "feed_cache"
 
@@ -600,6 +621,9 @@ class MarketDataRouter:
                     p, _ = normalize_steam_price_to_cny(float(info.get("steam_sell_price") or 0), buff_price_cny=local_buff)
                     if _quote_is_plausible(p, local_buff):
                         ref_price = p
+                        bp_raw, _ = normalize_steam_price_to_cny(float(info.get("steam_buy_price") or 0), buff_price_cny=local_buff)
+                        if bp_raw > 0:
+                            buy_price = float(bp_raw)
                         sell_num = int(info.get("sell_num") or 1)
                         source_tag = "csqaq_official"
                         self._record_source_quote(name, "csqaq", p)
@@ -621,6 +645,9 @@ class MarketDataRouter:
                     p = float(info.get("steam_sell_price") or 0)
                     if _quote_is_plausible(p, local_buff):
                         ref_price = p
+                        bp_raw = float(info.get("steam_buy_price") or 0)
+                        if bp_raw > 0:
+                            buy_price = bp_raw
                         sell_num = int(info.get("steam_sell_count") or 1)
                         source_tag = "steamdt_official"
                         self._record_source_quote(name, "steamdt_open", p)
@@ -668,7 +695,10 @@ class MarketDataRouter:
 
         smart = round(ref_price * 0.99, 2)
         return {
+            "lowest_price": round(ref_price, 2),
+            "highest_buy_price": round(buy_price, 2) if buy_price > 0 else None,
             "sell_orders": [(ref_price, max(1, sell_num))],
+            "buy_orders": [(round(buy_price, 2), 1)] if buy_price > 0 else [],
             "smart_price": smart,
             "source": source_tag,
             "is_synthetic_depth": True,

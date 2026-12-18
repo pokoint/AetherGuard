@@ -442,16 +442,17 @@ function hideReloginModal() {
   const overlay = el("relogin-overlay");
   if (overlay) overlay.classList.add("hidden");
 }
-async function refreshInventory(forceRefresh = true) {
+async function refreshInventory(forceRefresh = true, forcePrice = false) {
   if (inventoryRefreshInFlight) return;
   inventoryRefreshInFlight = true;
   const dataStatus = el("inv-data-status");
   if (dataStatus) {
-    dataStatus.textContent = "正在读取库存…";
+    dataStatus.textContent = forcePrice ? "正在强制拉取最新库存与市场价…" : "正在读取库存…";
     dataStatus.title = "";
   }
   try {
-    const d = await fetchJson(API + "/inventory" + (forceRefresh ? "?refresh=1" : ""));
+    const qs = forceRefresh ? ("?refresh=1" + (forcePrice ? "&force_price=1" : "")) : "";
+    const d = await fetchJson(API + "/inventory" + qs);
     if (dataStatus) {
       const authLabels = {
         auth_pending: "登录凭证等待超时",
@@ -474,9 +475,10 @@ async function refreshInventory(forceRefresh = true) {
     let totalValue = 0;
     const rowHtmls = [];
     for (const it of items) {
-      const sellHtml =
-        `<span class="${it.can_sell ? "text-ok" : "text-bad"}">${it.can_sell ? "是" : "否"}</span>` +
-        (it.trade_protected ? ' <span class="badge" style="font-size:10px;color:#f59e0b">7天保护中</span>' : (it.marketable ? "" : ' <span class="text-bad">(不可上架)</span>'));
+      const sellHtml = it.is_listing
+        ? '<span class="badge" style="font-size:10px;color:#10B981">出售中</span>'
+        : (`<span class="${it.can_sell ? "text-ok" : "text-bad"}">${it.can_sell ? "是" : "否"}</span>` +
+          (it.trade_protected ? ' <span class="badge" style="font-size:10px;color:#f59e0b">7天保护中</span>' : (it.marketable ? "" : ' <span class="text-bad">(不可上架)</span>')));
       const tradeHtml =
         `<span class="${it.can_trade ? "text-ok" : "text-bad"}">${it.can_trade ? "是" : "否"}</span>` +
         (it.tradable ? "" : ' <span class="text-bad">(不可交易)</span>');
@@ -497,7 +499,7 @@ async function refreshInventory(forceRefresh = true) {
       totalValue += lowest;
       const lowestStr = lowest > 0 ? lowest.toFixed(2) : "—";
       const mhn = (it.market_hash_name || it.name || "").trim();
-      const ctxId = it.trade_protected ? "16" : (it.contextid || "2");
+      const ctxId = (it.trade_protected && !it.is_listing) ? "16" : (it.contextid || "2");
       const steamUrl = it.steam_market_url || (mhn
         ? "https://steamcommunity.com/market/listings/730/" + encodeURIComponent(mhn)
         : "");
@@ -555,11 +557,21 @@ async function refreshInventory(forceRefresh = true) {
     inventoryRefreshInFlight = false;
   }
 }
-async function refreshMarketPrices() {
+async function refreshMarketPrices(force = false, silent = false, triggerBtn = null) {
+  if (triggerBtn && triggerBtn.disabled) return;
+  const origBtnTxt = triggerBtn ? triggerBtn.textContent : "";
+  if (triggerBtn) {
+    triggerBtn.disabled = true;
+    triggerBtn.textContent = "更新中…";
+  }
   try {
-    const d = await fetchJson(API + "/market-prices");
+    const d = await fetchJson(API + "/market-prices" + (force ? "?force=1" : ""));
     const prices = d.prices || {};
-    if (Object.keys(prices).length === 0) return;
+    const cnt = Object.keys(prices).length;
+    if (cnt === 0) {
+      if (force && !silent) toast("价格更新提示", d.error || "暂未获取到最新报价（请检查 Steam/API 登录或稍后重试）");
+      return;
+    }
     const invItems = getInventoryCache();
     if (invItems && invItems.length > 0) {
       let totalValue = 0;
@@ -587,7 +599,7 @@ async function refreshMarketPrices() {
       }
     }
     if (!lastEnrichData) {
-      await refreshTransactions();
+      await refreshTransactions(false);
     }
     if (lastEnrichData && lastEnrichData.length > 0) {
       for (const t of lastEnrichData) {
@@ -596,9 +608,361 @@ async function refreshMarketPrices() {
         if (p != null) t.current_market_price = p;
       }
       lastEnrichTime = Date.now();
-      refreshTransactions();
+      refreshTransactions(false);
+    }
+    if (force && !silent) {
+      toast("最新价格已更新", `已绕过缓存拉取 ${cnt} 种饰品实时报价`);
     }
   } catch (e) {
+    if (force && !silent) toast("更新价格失败", e.message || "");
+  } finally {
+    if (triggerBtn) {
+      triggerBtn.disabled = false;
+      triggerBtn.textContent = origBtnTxt;
+    }
+  }
+}
+
+async function runSyncSoldAndRefresh(triggerBtn) {
+  if (triggerBtn && triggerBtn.disabled) return;
+  const origText = triggerBtn ? triggerBtn.textContent : "";
+  if (triggerBtn) {
+    triggerBtn.disabled = true;
+    triggerBtn.textContent = "同步中…";
+  }
+  try {
+    const r = await fetchJson(API + "/sync_sold_from_history", { method: "POST" });
+    if (r.ok) {
+      await refreshTransactions(false);
+      await refreshStatus();
+      const parts = [];
+      if (r.updated) parts.push(`新确认已售 ${r.updated} 条`);
+      if (r.listing_synced) parts.push(`同步在售 ${r.listing_synced} 条`);
+      if (r.filled) parts.push(`补全 assetid ${r.filled} 条`);
+      if (r.protection_updated) parts.push(`保护状态更新 ${r.protection_updated} 条`);
+      if (r.reversed_count) parts.push(`识别撤回 ${r.reversed_count} 条`);
+      toast("同步完成", parts.length ? parts.join(" · ") : `活跃在售 ${r.active_listings_count || 0} 条，当前已最新`);
+    } else {
+      toast("同步失败", r.error || "请检查 Steam 会话");
+    }
+  } catch (e) {
+    toast("同步失败", e.message || "请求异常");
+  } finally {
+    if (triggerBtn) {
+      triggerBtn.disabled = false;
+      triggerBtn.textContent = origText;
+    }
+  }
+}
+
+async function runFullRefreshAndSync(triggerBtn) {
+  if (triggerBtn && triggerBtn.disabled) return;
+  const origText = triggerBtn ? triggerBtn.textContent : "";
+  if (triggerBtn) {
+    triggerBtn.disabled = true;
+    triggerBtn.textContent = "更新中…";
+  }
+  try {
+    const r = await fetchJson(API + "/refresh_all", { method: "POST" });
+    if (r.ok) {
+      await Promise.all([refreshInventory(false), refreshTransactions(true), refreshStatus()]);
+      const msg = `库存 ${r.inventory_count || 0} 件 · 更新报价 ${r.prices_updated || 0} 种 · 新售出 ${r.sold_updated || 0} 条 · 在售 ${r.active_listings_count || 0} 件`;
+      toast("全量更新与同步完成", r.sync_warning ? `${msg}（${r.sync_warning}）` : msg);
+    } else {
+      toast("更新失败", r.error || "");
+    }
+  } catch (e) {
+    toast("更新失败", e.message || "");
+  } finally {
+    if (triggerBtn) {
+      triggerBtn.disabled = false;
+      triggerBtn.textContent = origText;
+    }
+  }
+}
+
+let _oneClickPreviewCtx = { assetids: null, includeNonPurchased: false, data: null };
+
+function calcSteamSellerNet(displayAmt, accCur = "CNY") {
+  const amt = Number(displayAmt);
+  if (!Number.isFinite(amt) || amt <= 0) return null;
+  const totalCents = Math.round(amt * 100);
+  if (totalCents <= 2) return 0;
+  const minFee = String(accCur || "CNY").toUpperCase() === "CNY" ? 7 : 1;
+  const marketMin = minFee;
+  const totalWithFees = (base) => {
+    const pubFee = Math.max(minFee, Math.floor(base * 0.10));
+    const steamFee = Math.max(minFee, Math.floor(base * 0.05));
+    return base + pubFee + steamFee;
+  };
+  let base = Math.min(Math.floor(totalCents / 1.15), totalCents - 2 * minFee);
+  base = Math.max(marketMin, base);
+  for (let i = 0; i < 3; i++) {
+    const calc = totalWithFees(base);
+    if (calc === totalCents) break;
+    if (calc < totalCents) base += 1;
+    else {
+      base -= 1;
+      break;
+    }
+  }
+  return Math.max(marketMin, base) / 100.0;
+}
+
+function _updateOneClickRowMetrics(tr) {
+  if (!tr) return;
+  const inp = tr.querySelector(".oneclick-price-input");
+  const netEl = tr.querySelector(".oneclick-net-preview");
+  const diffEl = tr.querySelector(".oneclick-diff-preview");
+  const plEl = tr.querySelector(".oneclick-profit-preview");
+  if (!inp || !netEl) return;
+
+  const accCur = tr.dataset.currency || "CNY";
+  const sym = tr.dataset.symbol || "¥";
+  const fxRate = parseFloat(tr.dataset.fx || "1") || 1;
+  const buyCny = tr.dataset.buyCny ? parseFloat(tr.dataset.buyCny) : NaN;
+  const origMp = tr.dataset.origMp ? parseFloat(tr.dataset.origMp) : NaN;
+  const preVal = parseFloat(inp.value);
+
+  if (!Number.isFinite(preVal) || preVal <= 0) {
+    netEl.textContent = "填写标价后自动计算税后实收";
+    if (diffEl) { diffEl.textContent = "—"; diffEl.className = "oneclick-diff-preview"; }
+    if (plEl) { plEl.textContent = ""; plEl.className = "oneclick-profit-preview"; }
+    return;
+  }
+  const preCny = accCur === "CNY" ? preVal : preVal * fxRate;
+  const netLocal = calcSteamSellerNet(preVal, accCur);
+  if (netLocal == null || netLocal <= 0) {
+    netEl.textContent = "标价过低，税后实收不足最低限";
+    return;
+  }
+  const netCny = accCur === "CNY" ? netLocal : netLocal * fxRate;
+  const feePct = ((1 - netLocal / preVal) * 100).toFixed(1);
+  const cnySub = accCur !== "CNY" ? ` (≈¥${netCny.toFixed(2)})` : "";
+  netEl.innerHTML = `<span class="text-ok">税后实收 ${escapeHtml(sym)}${netLocal.toFixed(2)}${escapeHtml(cnySub)}</span> · <span style="opacity:.8">税费 ${escapeHtml(feePct)}%</span>`;
+
+  if (diffEl) {
+    if (Number.isFinite(origMp) && origMp > 0) {
+      const chg = ((preCny - origMp) / origMp) * 100;
+      diffEl.textContent = `${chg >= 0 ? "+" : ""}${chg.toFixed(1)}%`;
+      diffEl.className = "oneclick-diff-preview " + (chg > 0 ? "text-ok" : chg < -3 ? "text-bad" : "");
+    } else {
+      diffEl.textContent = "—";
+      diffEl.className = "oneclick-diff-preview";
+    }
+  }
+  if (plEl) {
+    if (Number.isFinite(buyCny) && buyCny > 0) {
+      const pl = netCny - buyCny;
+      plEl.textContent = `预估 ${pl >= 0 ? "+" : ""}¥${pl.toFixed(2)}`;
+      plEl.className = "oneclick-profit-preview " + (pl >= 0 ? "text-ok" : "text-bad");
+    } else {
+      plEl.textContent = accCur !== "CNY" ? `税前 ≈¥${preCny.toFixed(2)}` : "";
+      plEl.className = "oneclick-profit-preview muted";
+    }
+  }
+}
+
+function renderOneClickSellModal(d) {
+  const summaryEl = el("oneclick-sell-summary");
+  const tbody = el("oneclick-sell-tbody");
+  const confirmBtn = el("oneclick-sell-confirm");
+  if (!summaryEl || !tbody) return;
+  const items = d.items || [];
+  const skipped = d.skipped || [];
+  const sym = d.currency_symbol || "¥";
+  const cur = d.account_currency || "CNY";
+  const fxNote = cur === "CNY" ? "CNY" : `${cur}（汇率 1 ${cur} ≈ ¥${d.fx_rate}）`;
+  const stratHint = Number(d.sell_strategy) === 4
+    ? " · 提示：当前自动出售策略为「暂停自动出售（策略4）」，手动一键上架仍可正常执行"
+    : "";
+  const warnNote = d.inventory_warning ? ` · ⚠️ ${d.inventory_warning}` : "";
+  summaryEl.textContent = `账号结算币种：${fxNote} · 可一键上架 ${items.length} 件` + (skipped.length ? ` · 跳过 ${skipped.length} 件（保护期/已上架/不可售）` : "") + stratHint + warnNote;
+  if (!items.length) {
+    const allCnt = Number(d.all_sellable_count || 0);
+    if (!d.include_non_purchased && allCnt > 0) {
+      tbody.innerHTML = `<tr><td colspan="5" style="padding:18px;text-align:center;color:var(--text-muted,#9aa6b8)">
+        <div>未检测到「持有饰品」中尚未上架的可售商品（全库存中共有 <b>${allCnt}</b> 件可售物品）。</div>
+        <button type="button" id="btn-oneclick-show-all" class="btn btn-sm btn-primary" style="margin-top:10px">显示全部可售库存（${allCnt} 件）</button>
+      </td></tr>`;
+      el("btn-oneclick-show-all")?.addEventListener("click", () => {
+        openOneClickSellModal(_oneClickPreviewCtx.assetids, true);
+      });
+    } else {
+      tbody.innerHTML = `<tr><td colspan="5" style="padding:18px;text-align:center;color:var(--text-muted,#9aa6b8)">当前没有可直接上架的商品（7 天保护期或已上架物品已自动排除）</td></tr>`;
+    }
+    if (confirmBtn) confirmBtn.disabled = true;
+    return;
+  }
+  if (confirmBtn) confirmBtn.disabled = false;
+  tbody.innerHTML = items.map((it) => {
+    const buyStr = it.buy_price != null ? `买 ¥${Number(it.buy_price).toFixed(2)}` : "非本地购入";
+    const refStr = it.orig_market_price != null ? `参 ¥${Number(it.orig_market_price).toFixed(2)}` : "";
+    const diffStr = it.price_change_pct != null ? `${it.price_change_pct >= 0 ? "+" : ""}${it.price_change_pct.toFixed(1)}%` : "—";
+    const diffCls = it.price_change_pct != null ? (it.price_change_pct > 0 ? "text-ok" : it.price_change_pct < -3 ? "text-bad" : "") : "";
+    const plStr = it.est_profit_cny != null ? `预估 ${(it.est_profit_cny >= 0 ? "+" : "")}¥${it.est_profit_cny.toFixed(2)}` : "";
+    const plCls = it.est_profit_cny != null ? (it.est_profit_cny >= 0 ? "text-ok" : "text-bad") : "";
+    const srcMap = { steam: "Steam实时", csqaq_official: "CSQAQ报价", steamdt_official: "SteamDT报价", feed_cache: "行情参考" };
+    const srcBadge = srcMap[it.price_source] || it.price_source || "需手动填价";
+    const warnHtml = it.price_warning ? `<div class="text-bad" style="font-size:11px;margin-top:2px">${escapeHtml(it.price_warning)}</div>` : "";
+    const dispVal = it.display_price != null ? Number(it.display_price).toFixed(2) : "";
+
+    const fmtSide = (locVal, cnyVal) => {
+      if (locVal == null || Number(locVal) <= 0) return "—";
+      const locStr = `${sym}${Number(locVal).toFixed(2)}`;
+      return cur !== "CNY" && cnyVal != null && Number(cnyVal) > 0
+        ? `${locStr} (¥${Number(cnyVal).toFixed(2)})`
+        : locStr;
+    };
+    const sell1Str = fmtSide(it.sell1_price_local, it.sell1_price_cny);
+    const buy1Str = fmtSide(it.buy1_price_local, it.buy1_price_cny);
+    const sell1Btn = it.sell1_price_local != null && Number(it.sell1_price_local) > 0.03
+      ? `<button type="button" class="btn btn-xs btn-secondary oneclick-fill-btn" data-fill="${Math.max(0.03, Number(it.sell1_price_local) - 0.01).toFixed(2)}" style="padding:1px 6px;font-size:10px">卖一-0.01</button>`
+      : "";
+    const buy1Btn = it.buy1_price_local != null && Number(it.buy1_price_local) > 0.03
+      ? `<button type="button" class="btn btn-xs btn-secondary oneclick-fill-btn" data-fill="${Number(it.buy1_price_local).toFixed(2)}" style="padding:1px 6px;font-size:10px">按买一秒出</button>`
+      : "";
+
+    let netPreview = "填写标价后自动计算税后实收";
+    if (it.net_proceeds_local != null && Number(it.net_proceeds_local) > 0) {
+      const cnyPart = cur !== "CNY" && it.net_proceeds_cny != null ? ` (≈¥${Number(it.net_proceeds_cny).toFixed(2)})` : "";
+      const feePart = it.effective_fee_pct != null ? ` · 税费 ${Number(it.effective_fee_pct).toFixed(1)}%` : "";
+      netPreview = `<span class="text-ok">税后实收 ${escapeHtml(sym)}${Number(it.net_proceeds_local).toFixed(2)}${escapeHtml(cnyPart)}</span>${escapeHtml(feePart)}`;
+    }
+
+    return `
+      <tr style="border-bottom:1px solid var(--border)" data-currency="${escapeHtml(cur)}" data-symbol="${escapeHtml(sym)}" data-fx="${escapeHtml(String(d.fx_rate || 1))}" data-buy-cny="${it.buy_price != null ? escapeHtml(String(it.buy_price)) : ""}" data-orig-mp="${it.orig_market_price != null ? escapeHtml(String(it.orig_market_price)) : ""}">
+        <td style="padding:8px 6px"><input type="checkbox" class="oneclick-item-cb" data-assetid="${escapeHtml(it.assetid)}" checked /></td>
+        <td style="padding:8px 6px">
+          <div style="font-weight:600">${escapeHtml(it.name)}</div>
+          <div style="font-size:11px;color:var(--text-muted,#9aa6b8)">ID: ${escapeHtml(it.assetid)} · ${escapeHtml(srcBadge)}${it.price_reason ? ` · ${escapeHtml(it.price_reason)}` : ""}</div>
+          <div style="font-size:11px;margin-top:3px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <span class="mono">卖一: <b>${escapeHtml(sell1Str)}</b></span>
+            <span class="mono">买一: <b>${escapeHtml(buy1Str)}</b></span>
+            ${sell1Btn}${buy1Btn}
+          </div>
+          ${warnHtml}
+        </td>
+        <td class="mono" style="padding:8px 6px">${escapeHtml(buyStr)}${refStr ? `<div style="font-size:11px;color:var(--text-muted,#9aa6b8)">${escapeHtml(refStr)}</div>` : ""}</td>
+        <td style="padding:8px 6px">
+          <div style="display:flex;align-items:center;gap:4px">
+            <span class="mono">${escapeHtml(sym)}</span>
+            <input type="number" step="0.01" min="0.03" class="oneclick-price-input mono" data-assetid="${escapeHtml(it.assetid)}" value="${escapeHtml(dispVal)}" placeholder="手填标价" style="width:92px;padding:4px 6px" />
+          </div>
+          ${cur !== "CNY" && it.latest_price_cny ? `<div class="mono" style="font-size:11px;color:var(--text-muted,#9aa6b8)">税前 ≈ ¥${Number(it.latest_price_cny).toFixed(2)}</div>` : ""}
+          <div class="mono oneclick-net-preview" style="font-size:11px;margin-top:3px">${netPreview}</div>
+        </td>
+        <td class="mono" style="padding:8px 6px">
+          <div class="oneclick-diff-preview ${diffCls}">${escapeHtml(diffStr)}</div>
+          <div class="oneclick-profit-preview ${plCls}" style="font-size:11px">${escapeHtml(plStr)}</div>
+        </td>
+      </tr>
+    `;
+  }).join("");
+  tbody.querySelectorAll(".oneclick-price-input").forEach((inp) => {
+    inp.addEventListener("input", () => _updateOneClickRowMetrics(inp.closest("tr")));
+  });
+  tbody.querySelectorAll(".oneclick-fill-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const tr = btn.closest("tr");
+      const inp = tr?.querySelector(".oneclick-price-input");
+      if (inp) {
+        inp.value = btn.dataset.fill || "";
+        _updateOneClickRowMetrics(tr);
+      }
+    });
+  });
+  const allCb = el("oneclick-select-all");
+  if (allCb) allCb.checked = true;
+}
+
+async function openOneClickSellModal(assetids = null, includeNonPurchased = false) {
+  _oneClickPreviewCtx = { assetids: assetids && assetids.length ? assetids : null, includeNonPurchased: Boolean(includeNonPurchased), data: null };
+  const ov = el("oneclick-sell-overlay");
+  const summaryEl = el("oneclick-sell-summary");
+  const tbody = el("oneclick-sell-tbody");
+  const confirmBtn = el("oneclick-sell-confirm");
+  const repriceBtn = el("btn-oneclick-reprice");
+  if (ov) ov.classList.remove("hidden");
+  if (summaryEl) summaryEl.textContent = "正在扫描实时 CS2 库存并查询买一/卖一与税后实收（自动跳过保护期物品）…";
+  if (tbody) tbody.innerHTML = "";
+  if (confirmBtn) confirmBtn.disabled = true;
+  if (repriceBtn) repriceBtn.disabled = true;
+  try {
+    const r = await fetchJson(API + "/sell/preview", {
+      method: "POST",
+      body: JSON.stringify({
+        assetids: _oneClickPreviewCtx.assetids || [],
+        include_non_purchased: _oneClickPreviewCtx.includeNonPurchased,
+        force_refresh: true,
+      }),
+    });
+    if (!r.ok) {
+      if (summaryEl) summaryEl.textContent = r.error || "获取可上架预览失败";
+      if (tbody) {
+        const loginBtnHtml = r.auth_expired && window.AndroidAether && typeof window.AndroidAether.openSteamLogin === "function"
+          ? `<div style="margin-top:10px"><button type="button" id="btn-oneclick-relogin" class="btn btn-sm btn-primary">去重新登录 Steam</button></div>`
+          : "";
+        tbody.innerHTML = `<tr><td colspan="5" style="padding:18px;text-align:center;color:var(--text-bad,#ef4444)">${escapeHtml(r.error || "获取可上架预览失败")}${loginBtnHtml}</td></tr>`;
+        el("btn-oneclick-relogin")?.addEventListener("click", () => {
+          ov?.classList.add("hidden");
+          window.AndroidAether.openSteamLogin();
+        });
+      }
+      toast("无法加载一键上架列表", r.error || "");
+      return;
+    }
+    _oneClickPreviewCtx.data = r;
+    renderOneClickSellModal(r);
+  } catch (e) {
+    if (summaryEl) summaryEl.textContent = e.message || "请求异常";
+    if (tbody) {
+      tbody.innerHTML = `<tr><td colspan="5" style="padding:18px;text-align:center;color:var(--text-bad,#ef4444)">${escapeHtml(e.message || "请求异常")}</td></tr>`;
+    }
+    toast("无法加载一键上架列表", e.message || "");
+  } finally {
+    if (repriceBtn) repriceBtn.disabled = false;
+  }
+}
+
+async function submitOneClickSell() {
+  const tbody = el("oneclick-sell-tbody");
+  const confirmBtn = el("oneclick-sell-confirm");
+  if (!tbody || !confirmBtn || confirmBtn.disabled) return;
+  const rows = [];
+  tbody.querySelectorAll(".oneclick-item-cb:checked").forEach((cb) => {
+    const aid = (cb.dataset.assetid || "").trim();
+    if (!aid) return;
+    const inp = tbody.querySelector(`.oneclick-price-input[data-assetid="${CSS.escape(aid)}"]`);
+    const p = inp ? parseFloat(inp.value) : NaN;
+    rows.push(Number.isFinite(p) && p > 0 ? { assetid: aid, display_price: p } : { assetid: aid });
+  });
+  if (!rows.length) {
+    toast("请至少勾选一件要上架的饰品");
+    return;
+  }
+  const autoConfirm = Boolean(el("oneclick-auto-confirm")?.checked);
+  const origTxt = confirmBtn.textContent;
+  confirmBtn.disabled = true;
+  confirmBtn.textContent = "提交上架中…";
+  try {
+    const r = await fetchJson(API + "/sell/list_now", {
+      method: "POST",
+      body: JSON.stringify({ items: rows, auto_confirm: autoConfirm }),
+    });
+    if (r.ok) {
+      el("oneclick-sell-overlay")?.classList.add("hidden");
+      const extra = r.confirm_message ? ` · ${r.confirm_message}` : "";
+      toast("一键上架完成", `已提交上架 ${r.listed || 0}/${rows.length} 件${extra}`);
+      await Promise.all([refreshTransactions(false), refreshInventory(false), refreshStatus()]);
+    } else {
+      toast("一键上架失败", r.error || "部分或全部物品未能提交上架");
+    }
+  } catch (e) {
+    toast("一键上架失败", e.message || "请求异常");
+  } finally {
+    confirmBtn.disabled = false;
+    confirmBtn.textContent = origTxt;
   }
 }
 function getInventoryCache() {
@@ -747,8 +1111,31 @@ function bindEvents() {
       .then(() => toast("设置已保存"))
       .catch((e) => toast("保存失败", e.message || "请稍后再试"))
   );
-  el("btn-refresh-inventory")?.addEventListener("click", () => refreshInventory(true));
-  el("btn-refresh-sales")?.addEventListener("click", () => refreshTransactions());
+  el("btn-refresh-inventory")?.addEventListener("click", () => refreshInventory(true, true));
+  el("btn-inv-refresh-prices")?.addEventListener("click", (e) => refreshMarketPrices(true, false, e.currentTarget));
+  el("btn-inv-oneclick-sell")?.addEventListener("click", () => {
+    const selectedIds = [...document.querySelectorAll("#inv-table .inv-select:checked")]
+      .map((cb) => cb.closest("tr")?.dataset?.assetid || "")
+      .filter(Boolean);
+    openOneClickSellModal(selectedIds.length ? selectedIds : null, true);
+  });
+  el("btn-holdings-refresh-prices")?.addEventListener("click", (e) => refreshMarketPrices(true, false, e.currentTarget));
+  el("btn-holdings-sync-sold")?.addEventListener("click", () => runSyncSoldAndRefresh(el("btn-holdings-sync-sold")));
+  el("btn-holdings-oneclick-sell")?.addEventListener("click", () => openOneClickSellModal(null, false));
+  el("btn-history-sync-sold")?.addEventListener("click", () => runSyncSoldAndRefresh(el("btn-history-sync-sold")));
+  el("btn-history-refresh")?.addEventListener("click", () => refreshTransactions(true));
+  el("btn-analytics-sync-sold")?.addEventListener("click", () => runSyncSoldAndRefresh(el("btn-analytics-sync-sold")));
+  el("btn-dash-oneclick-sell")?.addEventListener("click", () => openOneClickSellModal(null, false));
+  el("btn-dash-sync-all")?.addEventListener("click", () => runFullRefreshAndSync(el("btn-dash-sync-all")));
+  el("oneclick-sell-cancel")?.addEventListener("click", () => el("oneclick-sell-overlay")?.classList.add("hidden"));
+  el("btn-oneclick-reprice")?.addEventListener("click", () => openOneClickSellModal(_oneClickPreviewCtx.assetids, _oneClickPreviewCtx.includeNonPurchased));
+  el("oneclick-sell-confirm")?.addEventListener("click", submitOneClickSell);
+  el("oneclick-select-all")?.addEventListener("change", (ev) => {
+    document.querySelectorAll("#oneclick-sell-tbody .oneclick-item-cb").forEach((cb) => {
+      cb.checked = ev.target.checked;
+    });
+  });
+  el("btn-refresh-sales")?.addEventListener("click", () => refreshTransactions(false));
   el("btn-add-account")?.addEventListener("click", () => openAccountForm());
   el("accounts-search")?.addEventListener("input", (e) => {
     accountsSearchTerm = e.target?.value || "";
@@ -1010,6 +1397,30 @@ function bindEvents() {
       toast("保存失败", e.message || "");
     }
   });
+  el("sell-tx-price")?.addEventListener("input", () => {
+    const ov = el("sell-tx-overlay");
+    const box = el("sell-tx-calc-preview");
+    if (!box) return;
+    const net = parseFloat(el("sell-tx-price")?.value || "");
+    const mkt = ov?.dataset?.sellMarketPrice ? parseFloat(ov.dataset.sellMarketPrice) : NaN;
+    const cost = ov?.dataset?.sellCostPrice ? parseFloat(ov.dataset.sellCostPrice) : NaN;
+    const mktNote = Number.isFinite(mkt) && mkt > 0
+      ? `现市场价 ¥${mkt.toFixed(2)}（税后参考 ¥${(mkt / 1.15).toFixed(2)}）`
+      : "";
+    if (!Number.isFinite(net) || net <= 0) {
+      box.textContent = mktNote ? `${mktNote}；输入税后到手自动显示折合税前标价` : "输入实收金额后，将自动显示对应税前标价与当前参考价。";
+      return;
+    }
+    const pre = net * 1.15;
+    const fee = pre - net;
+    const parts = [`税后实收 <b>¥${net.toFixed(2)}</b> → 折合税前标价 <b>¥${pre.toFixed(2)}</b>（含税费约 ¥${fee.toFixed(2)}）`];
+    if (Number.isFinite(cost) && cost > 0) {
+      const pl = net - cost;
+      parts.push(`<span class="${pl >= 0 ? "text-ok" : "text-bad"}">预估自用盈亏 ${pl >= 0 ? "+" : ""}¥${pl.toFixed(2)}</span>`);
+    }
+    if (mktNote) parts.push(escapeHtml(mktNote));
+    box.innerHTML = parts.join(" · ");
+  });
   el("sell-tx-cancel")?.addEventListener("click", () => {
     el("sell-tx-overlay")?.classList.add("hidden");
     delete el("sell-tx-overlay")?.dataset.sellIdx;
@@ -1110,7 +1521,7 @@ function bindEvents() {
     const allRows = typeof lastEnrichData !== "undefined" && Array.isArray(lastEnrichData) ? lastEnrichData : [];
     const blocked = indices.find((idx) => {
       const row = allRows.find((x) => x.type === "purchase" && x.idx === idx);
-      return row && (row.trade_protected || row.pending_receipt || row.reversed);
+      return row && ((row.trade_protected && !row.listing) || row.pending_receipt || row.reversed);
     });
     if (blocked !== undefined) {
       toast("无法批量出售", "所选物品中包含 7 天交易保护期、待收货或已撤回记录，请取消勾选后再试");

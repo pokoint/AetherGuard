@@ -654,6 +654,124 @@ def get_steam_market_credentials() -> dict:
         return refreshed
 
 
+def _raw_jwt_payload(raw_token: str) -> tuple[str, dict]:
+    """Extract raw JWT string (after optional `steamid||` prefix) and decoded claims."""
+    import base64
+    import json
+
+    cleaned = unquote(str(raw_token or "").strip())
+    if "||" in cleaned:
+        cleaned = cleaned.split("||", 1)[1].strip()
+    parts = cleaned.split(".")
+    if len(parts) != 3:
+        return cleaned, {}
+    try:
+        pad = parts[1] + "=" * (-len(parts[1]) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(pad))
+        return cleaned, claims if isinstance(claims, dict) else {}
+    except Exception:
+        return cleaned, {}
+
+
+def _refresh_steam_cookie_via_refresh_token(
+    refresh_raw: str,
+    steam_id: str,
+    existing_cookies: str = "",
+) -> Tuple[bool, str, str, str]:
+    """Silently exchange a long-lived `steamRefresh_steam` token for a fresh web session."""
+    import os
+    from urllib.parse import quote as _url_quote
+    from steam.session import parse_cookies, steam_cookie_jwt_exp, steam_login_cookie_expired
+
+    raw_rt = str(refresh_raw or "").strip()
+    sid_target = str(steam_id or "").strip()
+    if not raw_rt or not sid_target:
+        return False, "", "", ""
+    jwt_rt, claims = _raw_jwt_payload(raw_rt)
+    rt_exp = claims.get("exp")
+    if isinstance(rt_exp, (int, float)) and rt_exp > 0 and rt_exp <= time.time():
+        return False, "", "", ""
+
+    parsed_old = parse_cookies(existing_cookies or "")
+    sessionid = (parsed_old.get("sessionid") or "").strip() or os.urandom(12).hex()
+    steam_country = (parsed_old.get("steamCountry") or "").strip()
+
+    def _assemble_cookie(sls_val: str, sid_val: str, sc_val: str) -> str:
+        items = [f"sessionid={sid_val}"]
+        if sc_val:
+            items.append(f"steamCountry={sc_val}")
+        items.append(f"steamLoginSecure={sls_val}")
+        return "; ".join(items)
+
+    sess = create_steam_session(allow_auth_during_cooldown=True)
+    try:
+        # 1) Official Steam IAuthenticationService endpoint
+        try:
+            r = sess.post(
+                "https://api.steampowered.com/IAuthenticationService/GenerateAccessTokenForApp/v1",
+                data={
+                    "refresh_token": jwt_rt,
+                    "steamid": sid_target,
+                    "renewal_type": "1",
+                },
+                timeout=15,
+            )
+            if getattr(r, "status_code", 0) == 200:
+                payload = r.json() if hasattr(r, "json") else {}
+                resp_data = payload.get("response") if isinstance(payload, dict) else None
+                if isinstance(resp_data, dict):
+                    access_tok = str(resp_data.get("access_token") or "").strip()
+                    if access_tok:
+                        new_rt = str(resp_data.get("refresh_token") or "").strip() or raw_rt
+                        if new_rt != raw_rt and "||" not in new_rt:
+                            new_rt = f"{sid_target}%7C%7C{new_rt}"
+                        new_sls = f"{sid_target}%7C%7C{access_tok}"
+                        new_ck = _assemble_cookie(new_sls, sessionid, steam_country)
+                        if not steam_login_cookie_expired(new_ck) and (
+                            steam_cookie_jwt_exp(new_ck) > time.time() or len(access_tok.split(".")) == 3
+                        ):
+                            return True, new_ck, sessionid, new_rt
+        except Exception as exc:
+            log(f"auto_relogin: GenerateAccessTokenForApp 异常 ({type(exc).__name__})", "debug", category="steam")
+
+        # 2) Fallback: Steam Web SSO refresh endpoint
+        try:
+            rt_cookie_val = raw_rt if "%7C%7C" in raw_rt or "||" in raw_rt else f"{sid_target}%7C%7C{_url_quote(jwt_rt, safe='')}"
+            sess.cookies.set("steamRefresh_steam", rt_cookie_val, domain="login.steampowered.com", path="/")
+            r2 = sess.get(
+                "https://login.steampowered.com/jwt/refresh?redir=https%3A%2F%2Fsteamcommunity.com%2F",
+                timeout=15,
+                allow_redirects=True,
+            )
+            if getattr(r2, "status_code", 0) == 200:
+                jar_sls = (
+                    sess.cookies.get("steamLoginSecure", domain="steamcommunity.com")
+                    or sess.cookies.get("steamLoginSecure")
+                    or ""
+                ).strip()
+                jar_sid = (
+                    sess.cookies.get("sessionid", domain="steamcommunity.com")
+                    or sess.cookies.get("sessionid")
+                    or sessionid
+                ).strip()
+                jar_sc = (
+                    sess.cookies.get("steamCountry", domain="steamcommunity.com")
+                    or steam_country
+                ).strip()
+                if jar_sls:
+                    cand_sid = steam_id_from_cookie_str(f"steamLoginSecure={jar_sls}")
+                    if cand_sid == sid_target:
+                        cand_ck = _assemble_cookie(jar_sls, jar_sid or sessionid, jar_sc)
+                        if not steam_login_cookie_expired(cand_ck):
+                            new_rt2 = (sess.cookies.get("steamRefresh_steam") or "").strip() or raw_rt
+                            return True, cand_ck, jar_sid or sessionid, new_rt2
+        except Exception as exc:
+            log(f"auto_relogin: jwt/refresh 异常 ({type(exc).__name__})", "debug", category="steam")
+    finally:
+        sess.close()
+    return False, "", "", ""
+
+
 def _try_steam_auto_relogin_impl(cur: Optional[dict] = None) -> tuple:
     cur = dict(cur or get_current_account() or {})
     if not cur:
@@ -698,6 +816,37 @@ def _try_steam_auto_relogin_impl(cur: Optional[dict] = None) -> tuple:
             if valid is None:
                 return False, "network_error", "暂时无法确认 Steam 会话状态，已保留现有凭证；请稍后重试"
             log("auto_relogin: HTTP 验证显示现有 Steam Cookie 已过期，需重新登录授权", "warn", category="steam")
+
+    refresh_token = str(existing.get("refresh_token") or "").strip()
+    target_sid = str(cur.get("steam_id") or existing.get("steam_id") or steam_id_from_cookie_str(existing_cookies) or "").strip()
+    if refresh_token and target_sid:
+        rt_ok, new_ck, new_sid, new_rt = _refresh_steam_cookie_via_refresh_token(
+            refresh_token,
+            target_sid,
+            existing_cookies,
+        )
+        if (get_current_account() or {}).get("id") != account_id:
+            return False, "account_changed", "当前账号已切换，本次续期结果不再应用"
+        if rt_ok and new_ck:
+            update_steam_creds(
+                new_ck,
+                new_sid,
+                steam_id=target_sid,
+                refresh_token=new_rt or refresh_token,
+            )
+            try:
+                from app.state import set_steam_auth_expired
+                set_steam_auth_expired(False)
+            except Exception:
+                pass
+            try:
+                import android_bridge
+                android_bridge.notify_android_cookie_sync()
+            except Exception:
+                pass
+            log("auto_relogin: 已通过长期令牌自动续期 Steam 会话", "info", category="steam")
+            return True, "refresh_token_ok", "已自动续期 Steam 会话"
+
     if not username or not password:
         expired_reason = (
             "Steam 登录 Cookie 已过期（当前为令牌同步模式，未保存明文密码），请在弹窗或顶部点击「Steam登录」重新授权"

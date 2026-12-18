@@ -229,16 +229,21 @@ public class LoginActivity extends Activity {
             CookieManager cm = CookieManager.getInstance();
             String cookieComm = cm.getCookie("https://steamcommunity.com/");
             String cookieStore = cm.getCookie("https://store.steampowered.com/");
+            String cookieLogin = cm.getCookie("https://login.steampowered.com/");
             String cookie = (cookieComm == null ? "" : cookieComm);
             String sid = extract(cookie, "sessionid");
             String sls = extract(cookie, "steamLoginSecure");
             String sc = extract(cookie, "steamCountry");
             String storeSls = cookieStore == null ? null : extract(cookieStore, "steamLoginSecure");
             String storeSc = cookieStore == null ? null : extract(cookieStore, "steamCountry");
+            String refreshSls = cookieLogin == null ? null : extract(cookieLogin, "steamRefresh_steam");
+            if ((refreshSls == null || refreshSls.isEmpty()) && cookieComm != null) {
+                refreshSls = extract(cookieComm, "steamRefresh_steam");
+            }
             if ((sid == null || sid.isEmpty()) && cookieStore != null) {
                 sid = extract(cookieStore, "sessionid");
             }
-            if ((sls == null || sls.isEmpty()) && storeSls != null && !storeSls.isEmpty()) {
+            if (manual && (sls == null || sls.isEmpty()) && storeSls != null && !storeSls.isEmpty()) {
                 sls = storeSls;
             }
             if ((sc == null || sc.isEmpty()) && storeSc != null && !storeSc.isEmpty()) {
@@ -324,7 +329,8 @@ public class LoginActivity extends Activity {
                     sid == null ? "" : sid,
                     sls,
                     sc == null ? "" : sc,
-                    storeSls == null ? "" : storeSls
+                    storeSls == null ? "" : storeSls,
+                    refreshSls == null ? "" : refreshSls
             );
             cm.flush();
             cm.removeAllCookies(null);

@@ -1,6 +1,6 @@
 # AetherGuard — Steam 手机令牌 × AetherSwap 一体化安卓客户端
 
-[![Release](https://img.shields.io/badge/release-v1.0.0-22B8CF)](https://github.com/pokoint/AetherGuard/releases/latest)
+[![Release](https://img.shields.io/badge/release-v1.0.4-22B8CF)](https://github.com/pokoint/AetherGuard/releases/latest)
 [![Wiki](https://img.shields.io/badge/Wiki-使用文档与教程-0EA5E9)](https://github.com/pokoint/AetherGuard/wiki)
 [![Platform](https://img.shields.io/badge/Android-7.0--14%20(arm64--v8a)-10B981)](#源码构建指南)
 [![License](https://img.shields.io/badge/License-MIT-94A3B8)](LICENSE)
@@ -109,7 +109,7 @@
    ```
    构建产物位于 `android-project/app/build/outputs/apk/release/app-release.apk`（`python3 build_std.py` 会自动输出为根目录 `AetherGuard.apk`）。
 
-> **升级提示**：`v1.0.0-beta.2` 至 `beta.5` 用户可直接下载安装 **v1.0.0 正式版 APK** 原地覆盖升级（同证书签名 `0dfa5215...`），数据自动保留；若手机此前安装过 `beta.1` 旧签名版本，请先通过坚果云或本地加密导出备份令牌数据，再**卸载旧包并全新安装**本版本。
+> **升级提示**：`v1.0.0-beta.2` 至 `v1.0.0` 及后续版本用户可直接下载安装 **v1.0.4 正式版 APK** 原地覆盖升级（同证书签名 `0dfa5215...`），数据自动保留；若手机此前安装过 `beta.1` 旧签名版本，请先通过坚果云或本地加密导出备份令牌数据，再**卸载旧包并全新安装**本版本。
 
 ---
 

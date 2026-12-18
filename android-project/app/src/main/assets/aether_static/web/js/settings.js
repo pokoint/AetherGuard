@@ -567,9 +567,9 @@ function setupInventoryAutoRefresh() {
     }, inventoryRefreshSeconds * 1000);
   }
   if (currentPriceRefreshMinutes && currentPriceRefreshMinutes > 0) {
-    refreshMarketPrices();
+    refreshMarketPrices(false, true);
     currentPriceTimer = setInterval(() => {
-      refreshMarketPrices();
+      refreshMarketPrices(true, true);
     }, currentPriceRefreshMinutes * 60 * 1000);
   }
 }

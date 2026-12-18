@@ -42,6 +42,21 @@ _price_cache: Dict[str, tuple[float, dict]] = {}
 _kline_cache: Dict[tuple, tuple[float, dict]] = {}
 
 
+def clear_price_cache(names: Optional[set] = None) -> None:
+    """Clear SteamDT in-memory price & K-line caches (all or selected hash names)."""
+    with _cache_lock:
+        if not names:
+            _price_cache.clear()
+            _kline_cache.clear()
+            return
+        clean = {str(n or "").strip() for n in names if str(n or "").strip()}
+        for n in clean:
+            _price_cache.pop(n, None)
+        for k in list(_kline_cache.keys()):
+            if len(k) > 0 and str(k[0]).strip() in clean:
+                _kline_cache.pop(k, None)
+
+
 class SteamDTOpenError(RuntimeError):
     def __init__(self, msg: str, *, status_code: int = 0, error_code: int = 0) -> None:
         super().__init__(msg)
@@ -295,15 +310,16 @@ class SteamDTOpenClient:
         except Exception as exc:
             return {"ok": False, "message": f"{type(exc).__name__}: {exc}", "sample": None}
 
-    def get_single_price(self, market_hash_name: str) -> Optional[dict]:
+    def get_single_price(self, market_hash_name: str, *, force: bool = False) -> Optional[dict]:
         name = (market_hash_name or "").strip()
         if not name or not self.api_key:
             return None
         now = time.monotonic()
-        with _cache_lock:
-            cached = _price_cache.get(name)
-            if cached and (now - cached[0]) < CACHE_TTL:
-                return dict(cached[1])
+        if not force:
+            with _cache_lock:
+                cached = _price_cache.get(name)
+                if cached and (now - cached[0]) < CACHE_TTL:
+                    return dict(cached[1])
         body = self._request("GET", f"/open/cs2/v1/price/single?marketHashName={quote(name, safe='')}")
         data = body.get("data")
         raw_obj = (
@@ -323,13 +339,16 @@ class SteamDTOpenClient:
         now = time.monotonic()
         out: Dict[str, dict] = {}
         missing: List[str] = []
-        with _cache_lock:
-            for n in clean:
-                entry = _price_cache.get(n)
-                if entry and (now - entry[0]) < CACHE_TTL:
-                    out[n] = dict(entry[1])
-                else:
-                    missing.append(n)
+        if force:
+            missing = list(dict.fromkeys(clean))
+        else:
+            with _cache_lock:
+                for n in clean:
+                    entry = _price_cache.get(n)
+                    if entry and (now - entry[0]) < CACHE_TTL:
+                        out[n] = dict(entry[1])
+                    else:
+                        missing.append(n)
         if not missing:
             return out
 

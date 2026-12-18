@@ -40,14 +40,18 @@ public class SteamClient {
 
     /** Web 会话按账号隔离保存；留空字段不覆盖原有值 */
     static void saveSession(Context c, String acctId, String sid, String sls) {
-        saveSession(c, acctId, sid, sls, "", "");
+        saveSession(c, acctId, sid, sls, "", "", "");
     }
 
     static void saveSession(Context c, String acctId, String sid, String sls, String steamCountry) {
-        saveSession(c, acctId, sid, sls, steamCountry, "");
+        saveSession(c, acctId, sid, sls, steamCountry, "", "");
     }
 
     static void saveSession(Context c, String acctId, String sid, String sls, String steamCountry, String storeSls) {
+        saveSession(c, acctId, sid, sls, steamCountry, storeSls, "");
+    }
+
+    static void saveSession(Context c, String acctId, String sid, String sls, String steamCountry, String storeSls, String refreshSls) {
         if (acctId == null || acctId.trim().isEmpty()) return;
         SharedPreferences.Editor ed = prefs(c).edit();
         if (sid != null && !sid.trim().isEmpty()) {
@@ -62,6 +66,9 @@ public class SteamClient {
         if (storeSls != null && !storeSls.trim().isEmpty()) {
             ed.putString("store_sls_" + acctId, storeSls.trim());
         }
+        if (refreshSls != null && !refreshSls.trim().isEmpty()) {
+            ed.putString("refresh_" + acctId, refreshSls.trim());
+        }
         ed.apply();
     }
 
@@ -73,6 +80,7 @@ public class SteamClient {
                 .remove("sls_" + acctId)
                 .remove("sc_" + acctId)
                 .remove("store_sls_" + acctId)
+                .remove("refresh_" + acctId)
                 .apply();
     }
 

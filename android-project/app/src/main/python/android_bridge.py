@@ -82,6 +82,7 @@ def export_active_cookies(data_dir: str = "", static_dir: str = "") -> str:
             "steam_login_secure": sls,
             "steam_country": sc_val,
             "store_steam_login_secure": st_sls,
+            "steam_refresh_token": str(steam_cred.get("refresh_token") or ""),
             "buff_cookies": str(buff_cred.get("cookies") or ""),
             "buff_ua": str(buff_cred.get("user_agent") or ""),
         })
@@ -288,17 +289,20 @@ def sync_from_steamtoken(
     buff_ua: str = "",
     steam_country: str = "",
     steam_store_sls: str = "",
+    steam_refresh_sls: str = "",
 ) -> str:
     """In-process bidirectional sync: switch/upsert target account FIRST, then save per-account secrets & cookies."""
     _configure_env(data_dir, static_dir)
     try:
         from app.database import init_db
         from app.config_loader import (
+            get_steam_credentials,
             load_app_config_validated,
             save_app_config_validated,
             update_buff_creds,
             update_steam_creds,
         )
+        from steam.session import steam_cookie_jwt_exp, steam_login_cookie_expired
         from app.accounts import (
             add_account,
             get_current_account,
@@ -357,11 +361,13 @@ def sync_from_steamtoken(
         cfg["steam_confirm"] = sc
         save_app_config_validated(cfg)
 
-        # 3) Sync account-scoped Steam session cookies (community + optional store SSO cookie)
+        # 3) Sync account-scoped Steam session cookies (community + optional store SSO & refresh token)
         sid = (steam_sid or "").strip()
         sls = (steam_sls or "").strip()
         sc_val = (steam_country or "").strip()
         st_sls = (steam_store_sls or "").strip()
+        rt_val = (steam_refresh_sls or "").strip()
+        kept_newer_python_cookie = False
         if sid and sls:
             parts = [f"sessionid={sid}"]
             if sc_val:
@@ -375,12 +381,48 @@ def sync_from_steamtoken(
                     s_parts.append(f"steamCountry={sc_val}")
                 s_parts.append(f"steamLoginSecure={st_sls}")
                 store_cookie_str = "; ".join(s_parts)
-            update_steam_creds(cookie_str, sid, steam_id or None, store_cookies=store_cookie_str)
-            try:
-                from app.state import set_steam_auth_expired
-                set_steam_auth_expired(False)
-            except Exception:
-                pass
+
+            existing_cred = get_steam_credentials() or {}
+            existing_cookies = str(existing_cred.get("cookies") or "")
+            existing_sid_val = str(existing_cred.get("session_id") or "").strip()
+            existing_steam_id = str(existing_cred.get("steam_id") or "").strip()
+            if (
+                existing_cookies
+                and existing_sid_val
+                and (not steam_id or not existing_steam_id or existing_steam_id == steam_id)
+                and not steam_login_cookie_expired(existing_cookies)
+                and steam_cookie_jwt_exp(existing_cookies) > steam_cookie_jwt_exp(cookie_str)
+            ):
+                cookie_str = existing_cookies
+                sid = existing_sid_val
+                kept_newer_python_cookie = True
+
+            update_steam_creds(
+                cookie_str,
+                sid,
+                steam_id or None,
+                store_cookies=store_cookie_str,
+                refresh_token=rt_val or None,
+            )
+            if not steam_login_cookie_expired(cookie_str):
+                try:
+                    from app.state import set_steam_auth_expired
+                    set_steam_auth_expired(False)
+                except Exception:
+                    pass
+            if kept_newer_python_cookie:
+                notify_android_cookie_sync()
+        elif rt_val:
+            existing_cred = get_steam_credentials() or {}
+            existing_cookies = str(existing_cred.get("cookies") or "")
+            existing_sid_val = str(existing_cred.get("session_id") or "").strip()
+            if existing_cookies:
+                update_steam_creds(
+                    existing_cookies,
+                    existing_sid_val,
+                    steam_id or existing_cred.get("steam_id") or None,
+                    refresh_token=rt_val,
+                )
 
         # 4) Sync BUFF session cookies if provided
         b_ck = (buff_cookies or "").strip()

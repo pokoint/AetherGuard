@@ -232,12 +232,14 @@ def _apply_candidate(purchase: dict, c: dict, sold_at: float) -> None:
         purchase["listing"] = False
         purchase["listing_status"] = None
         purchase["pending_receipt"] = False
+        purchase["trade_protected"] = False
     elif c["source"] == "listing":
         purchase["listing"] = True
         purchase["listing_status"] = None
         purchase["sale_price"] = None
         purchase["sold_at"] = None
         purchase["pending_receipt"] = False
+        purchase["trade_protected"] = False
     else:
         purchase["listing"] = False
         purchase["listing_status"] = None

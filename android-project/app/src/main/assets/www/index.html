@@ -347,7 +347,7 @@
     <div class="btnrow">
       <button class="btn" onclick="openOnboarding(0)">重新查看使用引导（5 步上手）</button>
     </div>
-    <div class="muted" style="margin-top:6px">当前版本 <b>v1.0.0 正式版</b>，随时可重新打开新手引导。</div>
+    <div class="muted" style="margin-top:6px">当前版本 <b>v1.0.4</b>，随时可重新打开新手引导。</div>
   </div>
 </div>
 
@@ -1467,13 +1467,27 @@ function updateBatchBtns(){
   if (b2) b2.textContent = "一键取消市场挂单 (" + m + ")";
 }
 function confTypeName(t){
-  return ({1:"交易报价",2:"市场挂单",3:"账号登录授权",4:"账号恢复",5:"其他授权"})[t] || ("类型 " + t);
+  return ({1:"通用确认",2:"交易报价",3:"市场挂单",5:"账号变更",6:"账号恢复",9:"API 密钥",11:"账号登录授权"})[t] || ("类型 " + t);
+}
+function isMarketConfirmation(x){
+  if (!x) return false;
+  var t = Number(x.type);
+  var tn = String(x.type_name || "").toLowerCase();
+  var ac = String(x.accept || "").toLowerCase();
+  if (t === 2 || t === 5 || t === 6 || t === 9 || t === 11) return false;
+  if (/(trade|交易|报价|login|登录|登入|恢复|recovery|api|phone|手机)/.test(tn)) return false;
+  if (/(发送报价|接受交易|accept trade|send offer)/.test(ac)) return false;
+  return t === 3
+    || /(market|市场|市集|上架|挂单|listing)/.test(tn)
+    || /(创建上架|建立上架|上架物品|create listing|list item)/.test(ac);
 }
 function confBadgeClass(x){
+  if (!x) return "";
+  var t = Number(x.type);
   var tn = String(x.type_name || "").toLowerCase();
-  if (tn.indexOf("market") >= 0 || +x.type === 2) return "market";
-  if (tn.indexOf("trade") >= 0 || +x.type === 1) return "trade";
-  if (tn.indexOf("login") >= 0 || +x.type === 3) return "login";
+  if (t === 2 || /(trade|交易|报价)/.test(tn)) return "trade";
+  if (isMarketConfirmation(x)) return "market";
+  if (t === 11 || /(login|登录|登入|授权|恢复)/.test(tn)) return "login";
   return "";
 }
 function formatConfTime(ts){
@@ -1512,10 +1526,7 @@ function renderConfirmList(){
   }).join("");
 }
 function marketItems(){
-  return CONFIRMS.filter(function(x){
-    var tn = String(x.type_name || "").toLowerCase();
-    return tn.indexOf("market") >= 0 || (+x.type === 2);
-  });
+  return CONFIRMS.filter(isMarketConfirmation);
 }
 function setConfirmBusy(busy){
   eachNode("#page-confirm .conf-act", function(b){ b.disabled = !!busy; });

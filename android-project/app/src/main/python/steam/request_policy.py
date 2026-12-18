@@ -76,6 +76,10 @@ class MarketCooldown:
     def record_success(self) -> None:
         with self._lock:
             self._failures = 0
+            self._until = 0.0
+
+    def reset(self) -> None:
+        self.record_success()
 
 
 # A limited market request must also stop fallback endpoints and history reads.

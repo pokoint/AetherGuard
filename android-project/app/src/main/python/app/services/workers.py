@@ -366,17 +366,22 @@ def receive_worker() -> None:
             _worker_alert("receive_worker", e)
             time.sleep(60)
 def listing_check_worker() -> None:
-    from app.steam_listings import fetch_my_listings, fetch_my_history_sold
+    from app.steam_listings import fetch_my_listings, fetch_my_history_sold_detailed
     while True:
         try:
             cfg = load_app_config_validated()
-            interval = max(60, int(cfg.get("pipeline", {}).get("listing_check_interval_seconds", 600) or 600))
+            interval = max(60, int(cfg.get("pipeline", {}).get("listing_check_interval_seconds", 300) or 300))
             time.sleep(interval)
             if not is_steam_background_allowed():
                 continue
             purchases = get_purchases()
-            listing_idx = [(i, p) for i, p in enumerate(purchases) if p.get("listing") and p.get("assetid")]
-            if not listing_idx:
+            unsold_with_aid = [
+                (i, p) for i, p in enumerate(purchases)
+                if not p.get("reversed")
+                and not (p.get("sale_price") is not None and float(p.get("sale_price") or 0) > 0)
+                and str(p.get("assetid") or "").strip()
+            ]
+            if not unsold_with_aid:
                 continue
             cred = get_steam_credentials()
             cookies = cred.get("cookies") or ""
@@ -388,52 +393,99 @@ def listing_check_worker() -> None:
             ok, active_ids, err, _ = fetch_my_listings(cookies, debug_fn=debug_fn)
             if not ok:
                 continue
-            not_in_active = [(i, p) for i, p in listing_idx if str(p.get("assetid") or "") and str(p.get("assetid") or "") not in active_ids]
-            if steam_debug and not_in_active:
-                log(f"[listing_check] 本地 {len(listing_idx)} 条在售, Steam 活跃 {len(active_ids)}, 可能已售 {len(not_in_active)} 条", "debug", category="steam")
-            if not not_in_active:
+
+            # 同步手动/一键上架但尚未标为 listing=True 的记录
+            for i, p in unsold_with_aid:
+                aid = str(p.get("assetid") or "").strip()
+                if aid in active_ids and (
+                    not p.get("listing")
+                    or p.get("listing_status")
+                    or p.get("trade_protected")
+                    or p.get("pending_receipt")
+                ):
+                    db_id = p.get("_db_id")
+                    patch = {"listing": True, "listing_status": None, "trade_protected": False, "pending_receipt": False}
+                    if db_id:
+                        update_purchase_by_id(db_id, patch)
+                    else:
+                        update_purchase(i, patch)
+
+            purchases = get_purchases()
+            listing_idx = [(i, p) for i, p in enumerate(purchases) if p.get("listing") and p.get("assetid")]
+            not_in_active = [(i, p) for i, p in listing_idx if str(p.get("assetid") or "") not in active_ids]
+            # 对未标记在售但有 assetid 的非保护持仓，也一并抽检历史成交
+            extra_cands = [
+                (i, p) for i, p in enumerate(purchases)
+                if not p.get("listing") and not p.get("reversed") and not p.get("trade_protected")
+                and not (p.get("sale_price") is not None and float(p.get("sale_price") or 0) > 0)
+                and str(p.get("assetid") or "").strip()
+                and str(p.get("assetid") or "").strip() not in active_ids
+            ]
+            check_cands = not_in_active + extra_cands
+            if not check_cands:
                 continue
-            ok2, sold_map, _ = fetch_my_history_sold(cookies, debug_fn=debug_fn)
+            ok2, sold_map, sold_events, _ = fetch_my_history_sold_detailed(cookies, debug_fn=debug_fn)
+            if not ok2:
+                continue
+            event_by_aid = {
+                str(ev.get("assetid") or ""): ev
+                for ev in (sold_events or [])
+                if isinstance(ev, dict) and ev.get("assetid")
+            }
             seen_aids = set()
             sold_updates = 0
             sold_names: list = []
-            for _i, p in not_in_active:
+            not_in_active_aids = {str(p.get("assetid") or "") for _i, p in not_in_active}
+            for _i, p in check_cands:
                 aid = str(p.get("assetid") or "")
                 if not aid or aid in seen_aids:
                     continue
                 seen_aids.add(aid)
                 db_id = p.get("_db_id")
-                sale_price_rounded = round(sold_map[aid], 2) if (ok2 and aid in sold_map) else None
-                if db_id:
-                    if sale_price_rounded is not None:
-                        sold_at = time.time()
-                        update_purchase_by_id(db_id, {"sale_price": sale_price_rounded, "sold_at": sold_at, "listing": False, "listing_status": None})
+                ev = event_by_aid.get(aid) or {}
+                sale_price_rounded = round(sold_map[aid], 2) if aid in sold_map else None
+                if sale_price_rounded is not None:
+                    sold_at = float(ev.get("sold_at") or 0) or time.time()
+                    sale_local = ev.get("sale_price_local")
+                    patch = {
+                        "sale_price": sale_price_rounded,
+                        "sale_price_cny": sale_price_rounded,
+                        "sale_price_local": round(float(sale_local), 2) if sale_local is not None else None,
+                        "sold_at": sold_at,
+                        "listing": False,
+                        "listing_status": None,
+                        "trade_protected": False,
+                    }
+                    if ev.get("currency_code"):
+                        patch["account_currency"] = str(ev["currency_code"]).upper()
+                    if db_id:
+                        update_purchase_by_id(db_id, patch)
                         sold_updates += 1
                         sold_names.append(str(p.get("name") or aid))
                     else:
-                        update_purchase_by_id(db_id, {"listing": False, "listing_status": "error"})
-                else:
-                    current = get_purchases()
-                    matched = [j for j, q in enumerate(current) if str(q.get("assetid") or "") == aid]
-                    if sale_price_rounded is not None:
-                        sold_at = time.time()
+                        current = get_purchases()
+                        matched = [j for j, q in enumerate(current) if str(q.get("assetid") or "") == aid]
                         for idx in matched:
-                            update_purchase(idx, {"sale_price": sale_price_rounded, "sold_at": sold_at, "listing": False, "listing_status": None})
+                            update_purchase(idx, patch)
                         if matched:
                             sold_updates += 1
                             sold_names.append(str(p.get("name") or aid))
+                elif aid in not_in_active_aids:
+                    if db_id:
+                        update_purchase_by_id(db_id, {"listing": False, "listing_status": "error"})
                     else:
-                        for idx in matched:
+                        current = get_purchases()
+                        for idx in [j for j, q in enumerate(current) if str(q.get("assetid") or "") == aid]:
                             update_purchase(idx, {"listing": False, "listing_status": "error"})
             if sold_updates > 0:
-                log(f"[listing_check] 确认售出 {sold_updates} 件，刷新库存并触发自动补挂", "info", category="steam")
+                log(f"[listing_check] 确认售出 {sold_updates} 件，刷新库存并触发最新价格复核与补挂", "info", category="steam")
                 from app.desktop_notify import notify_item_sold
                 notify_item_sold(sold_updates, sold_names)
                 ok_inv, inv_items, inv_err = scan_cs2_inventory()
                 if ok_inv:
                     set_inventory(inv_items)
                     from app.sell_pipeline import run_sell_phase_on_inventory_update
-                    run_sell_phase_on_inventory_update(inv_items)
+                    run_sell_phase_on_inventory_update(inv_items, force_fresh_prices=True)
                 else:
                     log(f"[listing_check] 售出后刷新库存失败，暂不补挂: {inv_err}", "warn", category="steam")
         except Exception as e:
@@ -683,7 +735,33 @@ def _check_steam_confirmations_once(seen_ids: set) -> int:
     return len(new_confs)
 
 
-def _check_protection_expiry_once(notified_keys: set, now: Optional[float] = None) -> int:
+def _trigger_cooldown_end_auto_list(unlocked_names: list) -> None:
+    """Refresh live CS2 inventory with fresh Steam prices and trigger auto-listing when cooldown expires."""
+    try:
+        if not is_steam_background_allowed():
+            return
+        cfg = load_app_config_validated() or {}
+        if int((cfg.get("pipeline") or {}).get("sell_strategy", 1) or 1) == 4:
+            log("[交易保护] 保护期已结束（当前为策略4 暂停自动出售，请使用「一键上架」手动核价上架）", "info", category="steam")
+            return
+        ok_inv, inv_items, inv_err = scan_cs2_inventory()
+        if not ok_inv or inv_items is None:
+            log(f"[交易保护] 保护期结束，但刷新最新库存失败: {inv_err}", "warn", category="steam")
+            return
+        set_inventory(inv_items)
+        from app.sell_pipeline import run_sell_phase_on_inventory_update
+        log(f"[交易保护] 已为您自动刷新实时库存并触发最新 Steam 价格复核与上架：{', '.join(unlocked_names[:3])}", "info", category="steam")
+        run_sell_phase_on_inventory_update(inv_items, force_fresh_prices=True)
+    except Exception as exc:
+        log(f"[交易保护] 到期自动复核上架异常: {type(exc).__name__}: {exc}", "warn", category="steam")
+
+
+def _check_protection_expiry_once(
+    notified_keys: set,
+    now: Optional[float] = None,
+    *,
+    trigger_auto_sell: bool = True,
+) -> int:
     """Detect purchases whose 7-day trade protection countdown just finished."""
     from app.desktop_notify import notify_protection_ended
 
@@ -697,6 +775,11 @@ def _check_protection_expiry_once(notified_keys: set, now: Optional[float] = Non
         if row.get("sale_price") is not None and float(row.get("sale_price") or 0) > 0:
             continue
         if not row.get("trade_protected"):
+            continue
+        if row.get("listing"):
+            db_id_listed = row.get("_db_id")
+            if db_id_listed:
+                update_purchase_by_id(db_id_listed, {"trade_protected": False})
             continue
         pu = row.get("protection_until")
         if pu is None:
@@ -727,6 +810,8 @@ def _check_protection_expiry_once(notified_keys: set, now: Optional[float] = Non
             unlocked_names,
             dedupe_key=f"prot_exp:{','.join(unlocked_keys[:6])}",
         )
+        if trigger_auto_sell:
+            _trigger_cooldown_end_auto_list(unlocked_names)
     return len(unlocked_names)
 
 
@@ -741,7 +826,7 @@ def alert_watch_worker() -> None:
     time.sleep(15)
     while True:
         try:
-            _check_protection_expiry_once(notified_prot_keys)
+            _check_protection_expiry_once(notified_prot_keys, trigger_auto_sell=True)
             if is_steam_background_allowed():
                 _check_steam_confirmations_once(seen_conf_ids)
 
@@ -766,20 +851,33 @@ def alert_watch_worker() -> None:
                             set_inventory(inv_items)
                             cookies = str((get_steam_credentials() or {}).get("cookies") or "")
                             active_ids = set()
+                            ok_l = False
                             if cookies:
                                 ok_l, a_ids, _e_l, _m_l = fetch_my_listings(cookies)
                                 if ok_l:
                                     active_ids = a_ids or set()
                             cfg = load_app_config_validated() or {}
                             game = (cfg.get("buff") or {}).get("game", "csgo")
-                            sync_trade_protection_and_reversals(
+                            sync_res = sync_trade_protection_and_reversals(
                                 get_purchases,
                                 update_purchase_by_id,
                                 inv_items,
-                                active_listing_ids=active_ids,
+                                active_listing_ids=active_ids if ok_l else None,
                                 game=game,
                                 log_fn=lambda msg, lvl: log(msg, lvl, category="steam"),
                             )
+                            if (sync_res or {}).get("protection_updated", 0) > 0:
+                                has_newly_unlocked = any(
+                                    isinstance(it, dict)
+                                    and it.get("can_sell")
+                                    and not it.get("trade_protected")
+                                    and str(it.get("contextid") or "") != "16"
+                                    for it in (inv_items or [])
+                                )
+                                if has_newly_unlocked and int((cfg.get("pipeline") or {}).get("sell_strategy", 1) or 1) != 4:
+                                    from app.sell_pipeline import run_sell_phase_on_inventory_update
+                                    log("[交易保护] 后台巡检发现冷却已解除且可售，自动按最新价复核上架", "info", category="steam")
+                                    run_sell_phase_on_inventory_update(inv_items, force_fresh_prices=True)
         except Exception as e:
             log(f"alert_watch_worker 异常 {type(e).__name__}: {e}", "debug", category="steam")
         time.sleep(60)

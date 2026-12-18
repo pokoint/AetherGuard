@@ -49,7 +49,7 @@ public class AetherService extends Service {
     private static final String PREFS_BUFF = "buff_web_session";
     private static final String PREFS_STEAM = "steam_web_session";
     private static final String ASSET_VER_PREF = "aether_static_ver";
-    private static final int STATIC_VERSION = 11;
+    private static final int STATIC_VERSION = 15;
     private static final java.util.concurrent.atomic.AtomicInteger ALERT_NOTIF_SEQ =
             new java.util.concurrent.atomic.AtomicInteger(4000);
 
@@ -333,6 +333,7 @@ public class AetherService extends Service {
             String sls = spSteam.getString("sls_" + realId, "").trim();
             String steamCountry = spSteam.getString("sc_" + realId, "").trim();
             String storeSls = spSteam.getString("store_sls_" + realId, "").trim();
+            String refreshSls = spSteam.getString("refresh_" + realId, "").trim();
 
             SharedPreferences spBuff = c.getSharedPreferences(PREFS_BUFF, Context.MODE_PRIVATE);
             String buffCk = spBuff.getString("cookies", "").trim();
@@ -341,7 +342,7 @@ public class AetherService extends Service {
             String out = bridge(c).callAttr("sync_from_steamtoken",
                     getDataDir(c).getAbsolutePath(),
                     getStaticDir(c).getAbsolutePath(),
-                    acct.toString(), sid, sls, buffCk, buffUa, steamCountry, storeSls).toString();
+                    acct.toString(), sid, sls, buffCk, buffUa, steamCountry, storeSls, refreshSls).toString();
             if (!isJsonOk(out)) {
                 appendDiag("syncAccountToAether failed: " + out);
             }
@@ -369,6 +370,7 @@ public class AetherService extends Service {
             String sls = jo.optString("steam_login_secure", "").trim();
             String sc = jo.optString("steam_country", "").trim();
             String stSls = jo.optString("store_steam_login_secure", "").trim();
+            String refreshSls = jo.optString("steam_refresh_token", "").trim();
             String buffCk = jo.optString("buff_cookies", "").trim();
             String buffUa = jo.optString("buff_ua", "").trim();
 
@@ -390,11 +392,18 @@ public class AetherService extends Service {
                 if (acct != null) {
                     String realId = acct.optString("id", "").trim();
                     if (!realId.isEmpty()) {
-                        SharedPreferences.Editor ed = c.getSharedPreferences(PREFS_STEAM, Context.MODE_PRIVATE).edit();
-                        ed.putString("sid_" + realId, sid);
-                        ed.putString("sls_" + realId, sls);
+                        SharedPreferences spSteam = c.getSharedPreferences(PREFS_STEAM, Context.MODE_PRIVATE);
+                        String prevSls = spSteam.getString("sls_" + realId, "").trim();
+                        long newExp = jwtExpSeconds(sls);
+                        long oldExp = jwtExpSeconds(prevSls);
+                        SharedPreferences.Editor ed = spSteam.edit();
+                        if (prevSls.isEmpty() || newExp <= 0 || oldExp <= 0 || newExp >= oldExp) {
+                            ed.putString("sid_" + realId, sid);
+                            ed.putString("sls_" + realId, sls);
+                        }
                         if (!sc.isEmpty()) ed.putString("sc_" + realId, sc);
                         if (!stSls.isEmpty()) ed.putString("store_sls_" + realId, stSls);
+                        if (!refreshSls.isEmpty()) ed.putString("refresh_" + realId, refreshSls);
                         ed.apply();
                     }
                 }
@@ -409,6 +418,26 @@ public class AetherService extends Service {
             return "{\"ok\":true}";
         } catch (Throwable t) {
             return failJson(t);
+        }
+    }
+
+    private static long jwtExpSeconds(String token) {
+        if (token == null || token.trim().isEmpty()) return 0L;
+        try {
+            String raw = token.trim();
+            if (raw.contains("%7C") || raw.contains("%7c")) {
+                raw = java.net.URLDecoder.decode(raw, "UTF-8");
+            }
+            int sep = raw.indexOf("||");
+            if (sep >= 0) raw = raw.substring(sep + 2);
+            String[] parts = raw.split("\\.");
+            if (parts.length < 2) return 0L;
+            String payload = parts[1].replace('-', '+').replace('_', '/');
+            while (payload.length() % 4 != 0) payload += "=";
+            byte[] bytes = android.util.Base64.decode(payload, android.util.Base64.DEFAULT);
+            return new JSONObject(new String(bytes, java.nio.charset.StandardCharsets.UTF_8)).optLong("exp", 0L);
+        } catch (Exception e) {
+            return 0L;
         }
     }
 
